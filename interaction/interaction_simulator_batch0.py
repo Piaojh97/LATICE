@@ -1,0 +1,1304 @@
+"""
+BatchInteractionSimulator 备份版本：当前 interaction_simulator_batch.py 的完整副本
+"""
+
+import pandas as pd
+import numpy as np
+from typing import List, Dict, Tuple, Optional
+import time
+import json
+import os
+from collections import defaultdict
+
+from agent.user_agent import UserAgent
+from interaction.item_recommender import ItemRecommender
+
+# 尝试导入并行决策函数
+try:
+    from agent.user_agent_parallel import batch_decide_clicks_ray, batch_decide_clicks_parallel_rule_based
+    PARALLEL_DECISION_AVAILABLE = True
+    PARALLEL_RULE_DECISION_AVAILABLE = True
+except ImportError:
+    PARALLEL_DECISION_AVAILABLE = False
+    PARALLEL_RULE_DECISION_AVAILABLE = False
+    print("警告: 无法导入并行决策函数，将使用顺序决策")
+    try:
+        from agent.user_agent_parallel import batch_decide_clicks_parallel_rule_based
+        PARALLEL_RULE_DECISION_AVAILABLE = True
+    except ImportError:
+        PARALLEL_RULE_DECISION_AVAILABLE = False
+
+
+class BatchInteractionSimulator0:
+    """
+    批量交互模拟器类：使用批量推荐和批量决策
+    大幅提升性能，适合大规模用户模拟（1000+用户）
+    """
+    
+    def __init__(self, recommender, items_df: pd.DataFrame, 
+                 user_agents: List[UserAgent],
+                 target_watch_time: float = 300.0,
+                 training_data: Optional[List[Dict]] = None,
+                 use_parallel_decision: bool = False,
+                 n_workers: int = 64,
+                 round_num: int = 1,
+                 output_dir: Optional[str] = None):
+        """
+        初始化批量交互模拟器
+        
+        Args:
+            recommender: 训练好的推荐系统（DINRecommender），必须支持recommend_batch方法
+            items_df: 物品DataFrame，需包含pid和level_1_id列
+            user_agents: 用户Agent列表
+            target_watch_time: 目标观看时长（分钟），默认300分钟（5小时）
+            round_num: 当前轮次编号（用于判断是否为第一轮，默认1）
+            output_dir: 输出目录（用于保存/加载第一轮推荐列表，默认None）
+            training_data: 训练数据列表，用于训练CategoryDistributionRecommender
+            use_parallel_decision: 是否使用并行决策（Ray），默认False
+            n_workers: 并行工作进程数（默认64）
+        """
+        self.recommender = recommender
+        self.items_df = items_df
+        self.user_agents = user_agents
+        self.target_watch_time = target_watch_time
+        self.use_parallel_decision = use_parallel_decision and PARALLEL_DECISION_AVAILABLE
+        self.n_workers = n_workers
+        self.round_num = round_num
+        self.output_dir = output_dir
+        
+        # 设置所有用户Agent的当前轮次
+        # 同时设置多个可能的属性名，以兼容规则文件中使用的不同属性名
+        for agent in user_agents:
+            agent.current_round = round_num
+            agent.interaction_round = round_num
+            # 兼容使用 current_round_num 的规则（如规则 "3030725246"）
+            agent.current_round_num = round_num
+            # 兼容使用 _current_round 的规则（如规则 "3467460455"）
+            agent._current_round = round_num
+        
+        # 构建物品ID到类别的映射
+        # 关键修复：优先使用DIN模型的item_category_map，如果不存在则从items_df构建
+        self.item_to_category = self._build_item_category_map()
+        
+        # 如果DIN模型有item_category_map，优先使用它（确保类别映射一致性）
+        if hasattr(recommender, 'item_category_map') and recommender.item_category_map is not None:
+            # 合并DIN模型的类别映射（优先级更高）
+            din_category_map = recommender.item_category_map
+            # 确保所有物品都使用DIN模型的类别映射
+            for item_id, category_id in din_category_map.items():
+                # 支持整数和字符串类型的key
+                if isinstance(item_id, str):
+                    item_id_int = int(item_id)
+                    self.item_to_category[item_id_int] = category_id
+                else:
+                    self.item_to_category[item_id] = category_id
+                    self.item_to_category[str(item_id)] = category_id  # 同时支持字符串key
+            
+            print(f"已使用DIN模型的类别映射（包含 {len(din_category_map)} 个物品，{len(set(din_category_map.values()))} 个类别）")
+        
+        # 构建用户ID到UserAgent的映射
+        self.user_agent_map = {agent.user_id: agent for agent in user_agents}
+        
+        # 交互记录
+        self.interaction_records = []
+        
+        # 失败用户列表（用于第一轮交互时记录无法编译的用户）
+        self.failed_users = set()
+        
+        if self.use_parallel_decision:
+            print(f"[OK] 启用并行决策（Ray，{n_workers}个工作进程）")
+        else:
+            if use_parallel_decision and not PARALLEL_DECISION_AVAILABLE:
+                print("[WARNING] 并行决策不可用，将使用顺序决策")
+    
+    def _build_item_category_map(self) -> Dict[int, int]:
+        """
+        构建物品ID到类别的映射（直接使用物品数据中的类别ID，不需要映射）
+        
+        Returns:
+            {item_id: category_id}
+        """
+        item_to_category = {}
+        
+        # 确定类别ID列名（优先使用category_id，如果没有则使用sv3_category，再没有则使用level_1_id）
+        category_col = None
+        if 'category_id' in self.items_df.columns:
+            category_col = 'category_id'
+        elif 'sv3_category' in self.items_df.columns:
+            category_col = 'sv3_category'
+        elif 'level_1_id' in self.items_df.columns:
+            category_col = 'level_1_id'
+        
+        if category_col is None:
+            print("警告: 物品DataFrame中未找到'category_id', 'sv3_category'或'level_1_id'列，将使用默认类别6")
+            for _, row in self.items_df.iterrows():
+                item_id = int(row['pid'])
+                item_to_category[item_id] = 6  # 默认类别6
+            return item_to_category
+
+        for _, row in self.items_df.iterrows():
+            try:
+                item_id = int(row['pid'])
+                # 处理NaN值：如果类别值为NaN，使用默认类别
+                category_val = row[category_col]
+                if pd.isna(category_val):
+                    item_to_category[item_id] = 6  # 默认类别6
+                    continue
+                
+                # 尝试转换为整数
+                try:
+                    category_id = int(category_val)
+                except (ValueError, TypeError):
+                    item_to_category[item_id] = 6  # 转换失败，使用默认类别6
+                    continue
+                
+                # 验证类别ID是否在1-39范围内
+                if 1 <= category_id <= 39:
+                    item_to_category[item_id] = category_id
+                else:
+                    # 如果类别ID无效，使用默认类别6
+                    item_to_category[item_id] = 6
+            except (ValueError, TypeError, KeyError) as e:
+                # 如果出现任何错误（如pid不存在、类型转换失败等），使用默认类别
+                try:
+                    item_id = int(row['pid'])
+                    item_to_category[item_id] = 6  # 默认类别6
+                except:
+                    # 如果连pid都无法获取，跳过这一行
+                    continue
+        
+        return item_to_category
+    
+    def _ensure_no_consecutive_same_category(self, recommendations, recent_categories, window_size=5):
+        """
+        重排推荐列表，确保连续window_size个物品中避免同类内容重复出现
+        
+        Args:
+            recommendations: 推荐列表，格式为 [(item_id, score), ...]
+            recent_categories: 用户最近推荐的物品类别列表（最近window_size个）
+            window_size: 窗口大小，默认5
+        
+        Returns:
+            重排后的推荐列表
+        """
+        if len(recommendations) == 0:
+            return []
+        
+        # 复制推荐列表，避免修改原列表
+        remaining_items = list(recommendations)
+        reordered_recommendations = []
+        current_window_categories = list(recent_categories)  # 当前窗口的类别列表
+        
+        while len(remaining_items) > 0:
+            # 找到下一个可以添加的物品（不与当前窗口中的类别重复）
+            found = False
+            
+            # 首先尝试找到类别不重复的物品
+            for i, (item_id, score) in enumerate(remaining_items):
+                item_category = self.item_to_category.get(item_id, 1)
+                
+                # 检查当前窗口（最近window_size个）中是否已有该类别
+                if item_category not in current_window_categories:
+                    # 可以添加
+                    reordered_recommendations.append((item_id, score))
+                    remaining_items.pop(i)
+                    
+                    # 更新窗口：添加新类别，移除最旧的类别
+                    current_window_categories.append(item_category)
+                    if len(current_window_categories) > window_size:
+                        current_window_categories.pop(0)
+                    
+                    found = True
+                    break
+            
+            # 如果找不到不重复的类别，选择分数最高的物品（允许重复，但尽量保持多样性）
+            if not found:
+                # 按分数排序，选择分数最高的
+                remaining_items.sort(key=lambda x: x[1], reverse=True)
+                item_id, score = remaining_items.pop(0)
+                item_category = self.item_to_category.get(item_id, 1)
+                
+                reordered_recommendations.append((item_id, score))
+                
+                # 更新窗口
+                current_window_categories.append(item_category)
+                if len(current_window_categories) > window_size:
+                    current_window_categories.pop(0)
+        
+        return reordered_recommendations
+    
+    def _get_user_watched_items_from_history(self, user_id) -> set:
+        """
+        从推荐系统的用户历史中获取所有已观看的物品ID（跨轮次）
+        """
+        watched_items = set()
+        user_history = getattr(self.recommender, "user_history", None)
+        index_item_map = getattr(self.recommender, "index_item_map", None)
+        
+        if user_history is not None and index_item_map is not None and user_id in user_history:
+            history_indices = user_history.get(user_id, [])
+            for item_idx in history_indices:
+                if item_idx in index_item_map:
+                    item_id = index_item_map[item_idx]
+                    watched_items.add(item_id)
+        return watched_items
+    
+    def _get_user_category_preferences(self, user_agent: UserAgent) -> Dict[int, float]:
+        """
+        获取用户的类别偏好分布（基于历史观看时长）
+        """
+        category_watch_time: Dict[int, float] = {}
+        total_watch_time = 0.0
+        
+        for item_tuple in getattr(user_agent, "watched_items", []):
+            if len(item_tuple) >= 3:
+                _, category, watch_time = item_tuple[0], item_tuple[1], item_tuple[2]
+                category_watch_time[category] = category_watch_time.get(category, 0.0) + float(watch_time)
+                total_watch_time += float(watch_time)
+        
+        if total_watch_time == 0:
+            return {}
+        
+        return {cat: wt / total_watch_time for cat, wt in category_watch_time.items()}
+    
+    def _identify_core_preference_categories(
+        self,
+        user_agent: UserAgent,
+        n_core: int = 3
+    ) -> Tuple[Dict[int, float], Dict[int, float]]:
+        """
+        识别用户的核心偏好类别和探索类别
+        """
+        category_preferences = self._get_user_category_preferences(user_agent)
+        
+        if len(category_preferences) == 0:
+            return {}, {}
+        
+        sorted_categories = sorted(
+            category_preferences.items(),
+            key=lambda x: x[1],
+            reverse=True
+        )
+        
+        core_categories: Dict[int, float] = {}
+        cumulative_proportion = 0.0
+        
+        for cat_id, prop in sorted_categories:
+            if len(core_categories) < n_core and cumulative_proportion < 0.7:
+                core_categories[cat_id] = prop
+                cumulative_proportion += prop
+            else:
+                break
+        
+        exploration_categories = {
+            cat_id: prop
+            for cat_id, prop in sorted_categories
+            if cat_id not in core_categories
+        }
+        
+        return core_categories, exploration_categories
+    
+    def _limit_recommendations_by_category_diversity(
+        self,
+        recommendations: List[Tuple[int, float]],
+        user_agent: UserAgent,
+        core_ratio: float = 0.50,
+        exploration_ratio: float = 0.30,
+        n_core_categories: int = 3,
+        min_items_per_category: int = 3
+    ) -> List[Tuple[int, float]]:
+        """
+        根据类别多样性限制推荐列表，实现核心偏好 + 探索的平衡策略
+        （与 parallel 版本逻辑对齐）
+        """
+        if len(recommendations) == 0:
+            return []
+        
+        # 按类别分组推荐
+        recommendations_by_category: Dict[int, List[Tuple[int, float]]] = {}
+        for item_id, score in recommendations:
+            category = self.item_to_category.get(item_id, 1)
+            recommendations_by_category.setdefault(category, []).append((item_id, score))
+        
+        # 获取用户的核心偏好类别和探索类别
+        core_categories, exploration_categories = self._identify_core_preference_categories(
+            user_agent, n_core=n_core_categories
+        )
+        
+        total_items = len(recommendations)
+        limited_recommendations: List[Tuple[int, float]] = []
+        
+        # 如果没有偏好历史（新用户），优先使用 persona 的类别分布
+        if len(core_categories) == 0:
+            persona = getattr(user_agent, "persona", None)
+            if isinstance(persona, dict) and "content_preferences" in persona:
+                prefs = persona["content_preferences"]
+                if isinstance(prefs, dict) and "category_distribution" in prefs:
+                    persona_dist = prefs["category_distribution"]
+                    try:
+                        sorted_persona = sorted(
+                            persona_dist.items(),
+                            key=lambda x: float(x[1]),
+                            reverse=True
+                        )[:n_core_categories]
+                        if len(sorted_persona) > 0:
+                            core_categories = {int(cat): float(prop) for cat, prop in sorted_persona}
+                            total_core_weight = sum(core_categories.values())
+                            if total_core_weight > 0:
+                                core_categories = {
+                                    cat: w / total_core_weight for cat, w in core_categories.items()
+                                }
+                            
+                            exploration_categories = {
+                                cat: 1.0 / len(recommendations_by_category)
+                                for cat in recommendations_by_category.keys()
+                                if cat not in core_categories
+                            }
+                    except (ValueError, TypeError, KeyError):
+                        pass
+            
+            # 如果 persona 不可用，使用推荐分数排序的 Top 类别
+            if len(core_categories) == 0 and len(recommendations_by_category) > 0:
+                category_max_scores = {
+                    cat: max(s[1] for s in items)
+                    for cat, items in recommendations_by_category.items()
+                }
+                sorted_categories = sorted(
+                    category_max_scores.items(),
+                    key=lambda x: x[1],
+                    reverse=True
+                )[:n_core_categories]
+                
+                if len(sorted_categories) > 0:
+                    core_categories = {cat: 1.0 / len(sorted_categories) for cat, _ in sorted_categories}
+                    exploration_categories = {
+                        cat: 1.0 / len(recommendations_by_category)
+                        for cat in recommendations_by_category.keys()
+                        if cat not in core_categories
+                    }
+        
+        # 单个类别最大占比限制（40%）
+        max_category_quota_ratio = 0.40
+        max_category_quota = max(1, int(total_items * max_category_quota_ratio))
+        
+        # 1. 核心偏好类别
+        n_core_items = int(total_items * core_ratio)
+        if len(core_categories) > 0:
+            total_core_preference = sum(core_categories.values())
+            for category, preference in core_categories.items():
+                if category in recommendations_by_category:
+                    category_items = (
+                        int(n_core_items * preference / total_core_preference)
+                        if total_core_preference > 0 else 0
+                    )
+                    category_items = max(min_items_per_category, category_items)
+                    category_items = min(category_items, max_category_quota)
+                    
+                    items = sorted(
+                        recommendations_by_category[category],
+                        key=lambda x: x[1],
+                        reverse=True
+                    )
+                    limited_recommendations.extend(items[:category_items])
+        
+        # 2. 探索类别
+        n_exploration_items = int(total_items * exploration_ratio)
+        if len(exploration_categories) > 0 and n_exploration_items > 0:
+            n_exploration_categories = min(10, max(5, len(exploration_categories)))
+            sorted_exploration = sorted(
+                exploration_categories.items(),
+                key=lambda x: x[1],
+                reverse=True
+            )[:n_exploration_categories]
+            
+            exploration_items_pool: List[Tuple[int, float]] = []
+            items_per_exploration_category = max(1, n_exploration_items // n_exploration_categories)
+            
+            for category, _ in sorted_exploration:
+                if category in recommendations_by_category:
+                    items = sorted(
+                        recommendations_by_category[category],
+                        key=lambda x: x[1],
+                        reverse=True
+                    )
+                    n_items_for_category = min(items_per_exploration_category, len(items), 10)
+                    exploration_items_pool.extend(items[:n_items_for_category])
+            
+            exploration_items_pool.sort(key=lambda x: x[1], reverse=True)
+            limited_recommendations.extend(exploration_items_pool[:n_exploration_items])
+        
+        # 3. 如果还有剩余位置，从所有类别中补充（但受40%限制）
+        remaining_slots = total_items - len(limited_recommendations)
+        if remaining_slots > 0:
+            added_items = {item_id for item_id, _ in limited_recommendations}
+            category_counts: Dict[int, int] = {}
+            for item_id, _ in limited_recommendations:
+                cat = self.item_to_category.get(item_id, 1)
+                category_counts[cat] = category_counts.get(cat, 0) + 1
+            
+            all_remaining_items: List[Tuple[int, float]] = []
+            for category, items in recommendations_by_category.items():
+                current_count = category_counts.get(category, 0)
+                max_allowed = max_category_quota - current_count
+                if max_allowed > 0:
+                    added_for_cat = 0
+                    for item_id, score in items:
+                        if item_id not in added_items:
+                            all_remaining_items.append((item_id, score))
+                            added_for_cat += 1
+                            if added_for_cat >= max_allowed:
+                                break
+            
+            all_remaining_items.sort(key=lambda x: x[1], reverse=True)
+            limited_recommendations.extend(all_remaining_items[:remaining_slots])
+        
+        # 最终检查：确保单个类别不超过40%
+        final_category_counts: Dict[int, int] = {}
+        for item_id, _ in limited_recommendations:
+            cat = self.item_to_category.get(item_id, 1)
+            final_category_counts[cat] = final_category_counts.get(cat, 0) + 1
+        
+        for cat, count in final_category_counts.items():
+            if count > max_category_quota:
+                items_to_remove = []
+                for i, (item_id, _) in enumerate(limited_recommendations):
+                    if self.item_to_category.get(item_id, 1) == cat:
+                        items_to_remove.append(i)
+                        if len(items_to_remove) >= (count - max_category_quota):
+                            break
+                for i in reversed(items_to_remove):
+                    limited_recommendations.pop(i)
+        
+        limited_recommendations.sort(key=lambda x: x[1], reverse=True)
+        return limited_recommendations
+    
+    def _add_random_items_to_recommendations(
+        self,
+        recommendations: List[Tuple[int, float]],
+        all_watched_items: set,
+        ratio_random: float = 0.2
+    ) -> List[Tuple[int, float]]:
+        """
+        在推荐列表中添加随机物品（约80%偏好 + 20%随机），确保随机物品覆盖更多类别
+        （与 parallel 版本逻辑对齐，去掉显式 recommender 依赖）
+        """
+        if len(recommendations) == 0:
+            return []
+        
+        import random
+        
+        n_preference = len(recommendations)
+        n_random = int(n_preference * ratio_random / (1 - ratio_random))
+        if n_random == 0:
+            return recommendations
+        
+        recommendation_item_ids = {item_id for item_id, _ in recommendations}
+        current_categories = {
+            self.item_to_category.get(item_id, 1) for item_id, _ in recommendations
+        }
+        
+        all_item_ids = set(self.item_to_category.keys())
+        available_items = all_item_ids - all_watched_items - recommendation_item_ids
+        if len(available_items) == 0:
+            return recommendations
+        
+        available_by_category: Dict[int, List[int]] = {}
+        all_categories = set()
+        for item_id in available_items:
+            cat = self.item_to_category.get(item_id, 1)
+            all_categories.add(cat)
+            available_by_category.setdefault(cat, []).append(item_id)
+        
+        random_recommendations: List[Tuple[int, float]] = []
+        categories_to_explore = list(all_categories - current_categories)
+        categories_to_explore.extend(list(current_categories))
+        
+        items_per_category = (
+            max(1, n_random // len(categories_to_explore))
+            if len(categories_to_explore) > 0 else 0
+        )
+        remaining_random_slots = n_random
+        
+        for cat in categories_to_explore:
+            if remaining_random_slots <= 0:
+                break
+            if cat in available_by_category and len(available_by_category[cat]) > 0:
+                n_select = min(items_per_category, len(available_by_category[cat]), remaining_random_slots)
+                selected = random.sample(available_by_category[cat], n_select)
+                for item_id in selected:
+                    random_recommendations.append((item_id, random.uniform(0.3, 0.5)))
+                    available_by_category[cat].remove(item_id)
+                    recommendation_item_ids.add(item_id)
+                remaining_random_slots -= n_select
+        
+        if remaining_random_slots > 0:
+            remaining_available = [
+                item_id
+                for items in available_by_category.values()
+                for item_id in items
+            ]
+            if len(remaining_available) > 0:
+                n_additional = min(remaining_random_slots, len(remaining_available))
+                additional_selected = random.sample(remaining_available, n_additional)
+                for item_id in additional_selected:
+                    random_recommendations.append((item_id, random.uniform(0.3, 0.5)))
+        
+        final_recommendations = recommendations + random_recommendations
+        final_recommendations.sort(key=lambda x: x[1], reverse=True)
+        return final_recommendations
+    
+    def _postprocess_recommendations(
+        self,
+        uid,
+        raw_recommendations: List[Tuple[int, float]],
+        user_agent: UserAgent,
+        user_processed_items: Dict[int, set],
+        user_recent_categories: Dict[int, List[int]],
+        core_ratio: float = 0.50,
+        exploration_ratio: float = 0.30,
+        random_ratio: float = 0.20
+    ) -> List[Tuple[int, float]]:
+        """
+        将 parallel 中的【类别多样性 + 随机探索 + 连续去重】逻辑统一封装，
+        在 Batch 模式下对每个用户的推荐列表进行后处理。
+        """
+        if not raw_recommendations:
+            return []
+        
+        # 历史已观看（跨轮次） + 本轮已处理（观看或拒绝）
+        historical_watched = self._get_user_watched_items_from_history(uid)
+        all_watched_items = historical_watched | user_processed_items.get(uid, set())
+        
+        # 1) 类别多样性约束
+        recommendations = self._limit_recommendations_by_category_diversity(
+            raw_recommendations,
+            user_agent=user_agent,
+            core_ratio=core_ratio,
+            exploration_ratio=exploration_ratio,
+            n_core_categories=3,
+            min_items_per_category=3
+        )
+        
+        # 2) 添加随机探索物品
+        recommendations = self._add_random_items_to_recommendations(
+            recommendations,
+            all_watched_items=all_watched_items,
+            ratio_random=random_ratio
+        )
+        
+        # 3) 限制连续5个推荐中同类重复
+        recommendations = self._ensure_no_consecutive_same_category(
+            recommendations,
+            recent_categories=user_recent_categories.get(uid, []),
+            window_size=5
+        )
+        
+        return recommendations
+    
+    def _process_decision_result(self, round_num, uid, user_agent, item_id, category_id, 
+                                 predicted_score, click, user_watched_items, 
+                                 round_records, pending_history_updates, user_finished):
+        """
+        处理单个决策结果（提取为独立方法以便复用）
+        
+        Args:
+            round_num: 轮次编号
+            uid: 用户ID
+            user_agent: 用户Agent
+            item_id: 物品ID
+            category_id: 类别ID
+            predicted_score: 预测分数
+            click: 是否点击
+            user_watched_items: 用户已观看物品集合
+            round_records: 本轮交互记录列表
+            pending_history_updates: 待更新的历史记录列表
+            user_finished: 用户完成状态字典
+        """
+        # 记录交互
+        record = {
+            'round': round_num,
+            'user_id': uid,
+            'item_id': item_id,
+            'item_category': category_id,
+            'predicted_score': predicted_score,
+            'watched': click,
+            'watch_time': 0.0,
+            'cumulative_watch_time': user_agent.total_watched_time,
+            'timestamp': time.time()
+        }
+        round_records.append(record)
+        
+        if click:
+            # 如果点击，记录观看时长
+            duration_seconds = 300.0  # 默认5分钟 = 300秒
+            duration_minutes = duration_seconds / 60.0
+            
+            # 用户决策观看时长
+            watch, watch_time_minutes = user_agent.decide_watch(
+                item_id=item_id,
+                item_category=category_id,
+                predicted_score=predicted_score,
+                item_duration=duration_minutes
+            )
+            
+            if watch:
+                # 更新用户状态
+                user_agent.total_watched_time += watch_time_minutes
+                # 确保 item_id 是整数类型
+                item_id_int = int(item_id) if not isinstance(item_id, int) else item_id
+                user_agent.watched_items.append((item_id_int, category_id, watch_time_minutes))
+                user_agent.current_category_watch_time[category_id] = \
+                    user_agent.current_category_watch_time.get(category_id, 0.0) + watch_time_minutes
+                
+                # 更新记录
+                record['watch_time'] = watch_time_minutes * 60.0  # 转换为秒
+                record['cumulative_watch_time'] = user_agent.total_watched_time
+                
+                # 标记为已观看
+                user_watched_items[uid].add(item_id)
+                
+                # 【优化】收集需要更新历史的交互，延迟批量更新
+                pending_history_updates.append({
+                    'userId': uid,
+                    'movieId': item_id,
+                    'label': 1,
+                    'Timestamp': int(time.time())
+                })
+                
+                # 检查是否达到目标时长
+                if user_agent.total_watched_time >= self.target_watch_time:
+                    user_finished[uid] = True
+        else:
+            # 用户拒绝的物品也标记为已处理，避免下一批次重复推荐
+            # 注意：虽然叫watched_items，但实际上用于排除所有已处理的物品
+            user_watched_items[uid].add(item_id)
+    
+    def simulate_all_users_batch(
+        self, 
+        n_recommendations_per_round: int = 10,
+        batch_size: int = 1000,
+        pre_generate_size: int = 400,
+        regenerate_threshold: int = 100
+    ) -> List[Dict]:
+        """
+        批量模拟所有用户的交互过程（大幅提升性能，优化版）
+        
+        【新逻辑】每轮开始时为每个用户生成一次推荐列表（例如400个候选），
+        在本轮内部，用户只基于这一份静态推荐列表从上到下依次做点击/观看决策，
+        直到该用户本轮累计观看时长达到 target_watch_time（例如300分钟）或列表耗尽。
+        如果400个都看完了还没达到300min，则把所有未满300min的用户一起批量生成新的400推荐列表。
+        本轮内部不会更新 DIN 的 user_history 和 mem0，只在整轮结束后一次性更新。
+        
+        Args:
+            n_recommendations_per_round: 每轮推荐的物品数量（已废弃，保留兼容性）
+            max_rounds: 最大轮数（防止无限循环）
+            batch_size: 批量推荐时的批次大小（一次处理多少个用户）
+            pre_generate_size: 每轮开始时生成的推荐列表大小（默认400）
+            regenerate_threshold: 已废弃，保留兼容性
+        
+        Returns:
+            所有用户的交互记录列表
+        """
+        print(f"\n开始批量模拟 {len(self.user_agents)} 个用户的交互（优化版：每轮生成一次推荐列表）...")
+        print(f"批量大小: {batch_size} 用户/批次")
+        print(f"目标观看时长: {self.target_watch_time} 分钟")
+        print(f"每轮初始推荐列表大小: {pre_generate_size} 物品/用户")
+        print(f"优化策略: 每轮开始时为每个用户生成一次推荐列表")
+        print(f"         如果{pre_generate_size}个都看完了还没达到{self.target_watch_time}min，")
+        print(f"         则把所有未满{self.target_watch_time}min的用户一起批量生成新的{pre_generate_size}推荐列表")
+        
+        # 记录开始时间
+        start_time = time.time()
+        
+        # 重置所有用户状态（本轮的临时状态），但不触碰 DIN / mem0 的跨轮次历史
+        for agent in self.user_agents:
+            agent.reset_state()
+        
+        all_records = []
+        # 获取所有用户ID
+        all_user_ids = [agent.user_id for agent in self.user_agents]
+        
+        # 检查用户列表是否为空
+        if len(all_user_ids) == 0:
+            print(f"\n[ERROR] 错误: 用户列表为空，无法进行模拟！")
+            print(f"  请检查用户Agent列表是否正确初始化")
+            return []
+        
+        # 跟踪每个用户最近推荐的物品类别（用于避免连续同类内容重复）
+        user_recent_categories = {uid: [] for uid in all_user_ids}
+        
+        # 跟踪每个用户在本轮中已经处理过的物品（观看或拒绝），
+        # 仅用于避免同一轮内重复推荐，不会写回 DIN 的历史
+        user_processed_items = {uid: set() for uid in all_user_ids}
+        
+        # 【本轮】为所有用户一次性生成推荐列表（静态列表）
+        # 如果是第一轮，尝试加载已保存的推荐列表
+        user_recommendation_queues = {}
+        is_first_round = (self.round_num == 1)
+        saved_recommendations_path = None
+        loaded_from_cache = False
+        
+        if is_first_round and self.output_dir:
+            saved_recommendations_path = os.path.join(self.output_dir, 'round_1_recommendations.json')
+            print(f"\n[检查保存的推荐列表] 检查路径: {saved_recommendations_path}")
+            print(f"  输出目录: {self.output_dir}")
+            print(f"  文件是否存在: {os.path.exists(saved_recommendations_path)}")
+            if os.path.exists(saved_recommendations_path):
+                file_size = os.path.getsize(saved_recommendations_path)
+                print(f"  文件大小: {file_size:,} bytes")
+                print(f"\n[加载保存的推荐列表] 发现已保存的第一轮推荐列表: {saved_recommendations_path}")
+                try:
+                    with open(saved_recommendations_path, 'r', encoding='utf-8') as f:
+                        saved_data = json.load(f)
+                    # 转换格式：从JSON格式转换为推荐列表格式
+                    # saved_data格式: {user_id: [[item_id, score], ...]}
+                    # 创建用户ID映射：支持字符串和整数两种类型
+                    all_user_ids_set = set(all_user_ids)
+                    all_user_ids_str_set = {str(uid) for uid in all_user_ids}
+                    
+                    for uid_str, recs in saved_data.items():
+                        # 尝试多种方式匹配用户ID
+                        uid_matched = None
+                        
+                        # 方法1: 直接匹配字符串
+                        if uid_str in all_user_ids_str_set:
+                            # 找到对应的整数ID
+                            for uid in all_user_ids:
+                                if str(uid) == uid_str:
+                                    uid_matched = uid
+                                    break
+                        # 方法2: 转换为整数后匹配
+                        elif uid_str.isdigit():
+                            uid_int = int(uid_str)
+                            if uid_int in all_user_ids_set:
+                                uid_matched = uid_int
+                        
+                        if uid_matched is not None:
+                            user_recommendation_queues[uid_matched] = recs
+                    
+                    # 对加载的推荐列表应用与 parallel 对齐的后处理逻辑
+                    for uid in list(user_recommendation_queues.keys()):
+                        raw_recs = user_recommendation_queues.get(uid, [])
+                        user_agent = self.user_agent_map.get(uid)
+                        processed = self._postprocess_recommendations(
+                            uid=uid,
+                            raw_recommendations=raw_recs,
+                            user_agent=user_agent,
+                            user_processed_items=user_processed_items,
+                            user_recent_categories=user_recent_categories,
+                            core_ratio=0.50,
+                            exploration_ratio=0.30,
+                            random_ratio=0.20
+                        )
+                        user_recommendation_queues[uid] = processed
+                    
+                    loaded_count = len(user_recommendation_queues)
+                    print(f"  ✓ 成功加载 {loaded_count:,} 个用户的推荐列表")
+                    if loaded_count == 0 and len(saved_data) > 0:
+                        # 调试信息：显示为什么没有匹配上
+                        print(f"  调试: 保存的文件中有 {len(saved_data)} 个用户")
+                        print(f"  调试: 当前需要 {len(all_user_ids)} 个用户")
+                        sample_saved = list(saved_data.keys())[:3]
+                        sample_current = [str(uid) for uid in list(all_user_ids)[:3]]
+                        print(f"  调试: 保存文件中的用户ID示例（前3个）: {sample_saved}")
+                        print(f"  调试: 当前用户ID示例（前3个）: {sample_current}")
+                        print(f"  调试: 保存文件中的用户ID类型: {type(sample_saved[0]) if sample_saved else 'N/A'}")
+                        print(f"  调试: 当前用户ID类型: {type(all_user_ids[0]) if all_user_ids else 'N/A'}")
+                    if loaded_count < len(all_user_ids):
+                        print(f"  警告: 只加载了 {loaded_count}/{len(all_user_ids)} 个用户的推荐列表")
+                        # 为缺失的用户生成推荐列表
+                        missing_users = [uid for uid in all_user_ids if uid not in user_recommendation_queues]
+                        print(f"  为 {len(missing_users)} 个缺失的用户生成推荐列表...")
+                        if hasattr(self.recommender, 'recommend_batch'):
+                            exclude_rated_dict = {uid: False for uid in missing_users}
+                            user_ratings_dict = {uid: None for uid in missing_users}
+                            batch_recs = self.recommender.recommend_batch(
+                                user_ids=missing_users,
+                                n_recommendations=pre_generate_size,
+                                exclude_rated_dict=exclude_rated_dict,
+                                user_ratings_dict=user_ratings_dict,
+                                user_batch_size=100
+                            )
+                            for uid in missing_users:
+                                raw_recs = batch_recs.get(uid, [])
+                                user_agent = self.user_agent_map.get(uid)
+                                processed = self._postprocess_recommendations(
+                                    uid=uid,
+                                    raw_recommendations=raw_recs,
+                                    user_agent=user_agent,
+                                    user_processed_items=user_processed_items,
+                                    user_recent_categories=user_recent_categories,
+                                    core_ratio=0.50,
+                                    exploration_ratio=0.30,
+                                    random_ratio=0.20
+                                )
+                                user_recommendation_queues[uid] = processed
+                        else:
+                            for uid in missing_users:
+                                raw_recs = self.recommender.recommend(
+                                    user_id=uid,
+                                    n_recommendations=pre_generate_size,
+                                    exclude_rated=False,
+                                    user_ratings=None
+                                )
+                                user_agent = self.user_agent_map.get(uid)
+                                processed = self._postprocess_recommendations(
+                                    uid=uid,
+                                    raw_recommendations=raw_recs,
+                                    user_agent=user_agent,
+                                    user_processed_items=user_processed_items,
+                                    user_recent_categories=user_recent_categories,
+                                    core_ratio=0.50,
+                                    exploration_ratio=0.30,
+                                    random_ratio=0.20
+                                )
+                                user_recommendation_queues[uid] = processed
+                    else:
+                        loaded_from_cache = True
+                except Exception as e:
+                    print(f"  警告: 加载保存的推荐列表失败: {e}")
+                    print(f"  将重新生成推荐列表...")
+                    user_recommendation_queues = {}
+        
+        # 如果没有加载到推荐列表，则生成新的推荐列表
+        if not user_recommendation_queues:
+            print(f"\n[本轮推荐] 为 {len(all_user_ids):,} 个用户生成初始推荐列表（每个用户 {pre_generate_size} 个候选物品）...")
+            rec_gen_start = time.time()
+            
+            if hasattr(self.recommender, 'recommend_batch'):
+                # 本轮内部不根据"本轮新看的内容"动态更新 DIN 历史，故这里不传入本轮交互记录，
+                # 只基于调用前的历史（训练数据 + 之前外层轮次的增量训练）来生成推荐。
+                exclude_rated_dict = {uid: False for uid in all_user_ids}
+                user_ratings_dict = {uid: None for uid in all_user_ids}
+                
+                batch_recs = self.recommender.recommend_batch(
+                    user_ids=all_user_ids,
+                    n_recommendations=pre_generate_size,
+                    exclude_rated_dict=exclude_rated_dict,
+                    user_ratings_dict=user_ratings_dict,
+                    user_batch_size=100  # 每次同时处理100个用户
+                )
+                
+                for uid in all_user_ids:
+                    raw_recs = batch_recs.get(uid, [])
+                    user_agent = self.user_agent_map.get(uid)
+                    processed = self._postprocess_recommendations(
+                        uid=uid,
+                        raw_recommendations=raw_recs,
+                        user_agent=user_agent,
+                        user_processed_items=user_processed_items,
+                        user_recent_categories=user_recent_categories,
+                        core_ratio=0.50,
+                        exploration_ratio=0.30,
+                        random_ratio=0.20
+                    )
+                    user_recommendation_queues[uid] = processed
+            else:
+                print("  警告: 推荐器不支持批量推荐，使用逐个生成（性能较差）")
+                try:
+                    from tqdm import tqdm
+                    user_iterator = tqdm(all_user_ids, desc="生成推荐", unit="用户")
+                except ImportError:
+                    user_iterator = all_user_ids
+                
+                for uid in user_iterator:
+                    raw_recs = self.recommender.recommend(
+                        user_id=uid,
+                        n_recommendations=pre_generate_size,
+                        exclude_rated=False,
+                        user_ratings=None
+                    )
+                    user_agent = self.user_agent_map.get(uid)
+                    processed = self._postprocess_recommendations(
+                        uid=uid,
+                        raw_recommendations=raw_recs,
+                        user_agent=user_agent,
+                        user_processed_items=user_processed_items,
+                        user_recent_categories=user_recent_categories,
+                        core_ratio=0.50,
+                        exploration_ratio=0.30,
+                        random_ratio=0.20
+                    )
+                    user_recommendation_queues[uid] = processed
+            
+            rec_gen_time = time.time() - rec_gen_start
+            total_recs = sum(len(q) for q in user_recommendation_queues.values())
+            print(f"  ✓ 推荐列表生成完成 (耗时: {rec_gen_time:.1f}秒, {rec_gen_time/60:.2f}分钟)")
+            if len(all_user_ids) > 0:
+                print(f"  ✓ 共生成 {total_recs:,} 条推荐记录，平均每用户 {total_recs/len(all_user_ids):.1f} 条")
+            else:
+                print(f"  ⚠️  警告: 用户列表为空，未生成任何推荐记录")
+            
+            # 如果是第一轮，保存推荐列表
+            if is_first_round and self.output_dir:
+                try:
+                    os.makedirs(self.output_dir, exist_ok=True)
+                    save_path = os.path.join(self.output_dir, 'round_1_recommendations.json')
+                    # 转换格式：将推荐列表转换为JSON可序列化格式
+                    # 推荐列表格式: {user_id: [[item_id, score], ...]}
+                    save_data = {str(uid): recs for uid, recs in user_recommendation_queues.items()}
+                    with open(save_path, 'w', encoding='utf-8') as f:
+                        json.dump(save_data, f, ensure_ascii=False, indent=2)
+                    print(f"  ✓ 第一轮推荐列表已保存到: {save_path}")
+                except Exception as e:
+                    print(f"  警告: 保存第一轮推荐列表失败: {e}")
+        else:
+            if loaded_from_cache:
+                total_recs = sum(len(q) for q in user_recommendation_queues.values())
+                print(f"  ✓ 共使用 {total_recs:,} 条推荐记录，平均每用户 {total_recs/len(all_user_ids):.1f} 条")
+        
+        # 本轮的交互记录与历史更新缓冲
+        pending_history_updates = []
+        per_user_category_watch_time = {uid: defaultdict(float) for uid in all_user_ids}
+        
+        # 对每个用户，按推荐列表顺序依次决策，直到看满 target_watch_time 或列表耗尽
+        decision_start_time = time.time()
+        print(f"\n[本轮决策] 开始处理用户决策（目标观看时长: {self.target_watch_time} 分钟/用户）...")
+        
+        # 跟踪失败的用户（所有轮次都使用）
+        is_first_round = (self.round_num == 1)
+        failed_user_count = 0  # 失败用户计数器（当前轮次新增的失败用户数）
+        # 第一轮时重置失败用户列表，后续轮次继续使用已有的失败用户列表
+        if is_first_round:
+            self.failed_users = set()  # 重置失败用户列表
+        
+        # 第一轮：处理所有用户的初始推荐列表
+        iteration = 0
+        max_additional_iterations = 2  # 最多追加2次推荐（防卡死机制）
+        while True:
+            iteration += 1
+            users_need_more = []
+            
+            # 处理所有用户的决策
+            for idx, uid in enumerate(all_user_ids):
+                # 如果该用户已经失败（所有轮次都跳过失败用户），跳过
+                if uid in self.failed_users:
+                    continue
+                
+                user_agent = self.user_agent_map[uid]
+                
+                # 如果用户已完成，跳过
+                if user_agent.total_watched_time >= self.target_watch_time:
+                    continue
+                
+                # 获取该用户的推荐队列（直接使用，不拷贝）
+                if uid not in user_recommendation_queues:
+                    user_recommendation_queues[uid] = []
+                
+                queue = user_recommendation_queues[uid]
+                
+                if len(queue) == 0:
+                    continue
+                
+                duration_seconds = 300.0  # 每个视频默认 5 分钟
+                duration_minutes = duration_seconds / 60.0
+                
+                # 处理当前队列中的物品，直到队列耗尽或达到目标时长
+                user_failed = False
+                while user_agent.total_watched_time < self.target_watch_time and queue and not user_failed:
+                    # 从当前队列中取出一个物品
+                    item_id, predicted_score = queue.pop(0)
+                    
+                    # 避免同一轮内重复处理同一物品
+                    if item_id in user_processed_items[uid]:
+                        continue
+                    
+                    category_id = self.item_to_category.get(item_id, 6)
+                    
+                    # 更新最近推荐的物品类别（用于下一批推荐的约束）
+                    user_recent_categories[uid].append(category_id)
+                    if len(user_recent_categories[uid]) > 5:
+                        user_recent_categories[uid].pop(0)
+                    
+                    # 使用规则式决策 + 观看时长，但不在本轮内更新 mem0
+                    # 所有轮次都捕获错误，跳过失败的用户
+                    try:
+                        watch, watch_time_minutes = user_agent.decide_watch(
+                            item_id=item_id,
+                            item_category=category_id,
+                            predicted_score=predicted_score,
+                            item_duration=duration_minutes,
+                            update_memory=False  # 关键：本轮内部不更新 mem0
+                        )
+                    except Exception as e:
+                        # 所有轮次：如果用户决策代码出错，跳过该用户
+                        if uid not in self.failed_users:  # 避免重复计数
+                            self.failed_users.add(uid)
+                            failed_user_count += 1
+                        user_failed = True
+                        print(f"用户 {uid} 编译未通过，跳过（第 {failed_user_count} 个）")
+                        break
+                    
+                    # 记录交互
+                    record = {
+                        'round': self.round_num,
+                        'user_id': uid,
+                        'item_id': item_id,
+                        'item_category': category_id,
+                        'predicted_score': predicted_score,
+                        'watched': watch,
+                        'watch_time': watch_time_minutes * 60.0,  # 转换为秒
+                        'cumulative_watch_time': user_agent.total_watched_time,
+                        'timestamp': time.time()
+                    }
+                    all_records.append(record)
+                    user_processed_items[uid].add(item_id)
+                    
+                    if watch:
+                        # 标记为待更新历史（整轮结束后统一更新）
+                        pending_history_updates.append({
+                            'userId': str(uid),
+                            'movieId': item_id,
+                            'label': 1,
+                            'Timestamp': int(record['timestamp'])
+                        })
+                        
+                        # 更新类别观看时长
+                        per_user_category_watch_time[uid][category_id] += watch_time_minutes
+                
+                # 如果用户失败，跳过后续处理
+                if user_failed:
+                    continue
+                
+                # 如果队列耗尽但还没达到目标时长，标记为需要更多推荐
+                if user_agent.total_watched_time < self.target_watch_time:
+                    users_need_more.append(uid)
+            
+            # 如果所有用户都已完成，退出循环
+            if not users_need_more:
+                break
+            
+            # 防卡死机制：如果已经追加了2次（iteration > max_additional_iterations），不再追加推荐
+            # iteration = 1: 初始推荐处理
+            # iteration = 2: 第一次追加
+            # iteration = 3: 第二次追加
+            # iteration = 4: 应该停止（不再追加）
+            if iteration > max_additional_iterations:
+                print(f"\n[防卡死机制] 已达到最大追加次数（{max_additional_iterations}次追加），停止为未满{self.target_watch_time}分钟的用户追加推荐")
+                print(f"  未满{self.target_watch_time}分钟的用户将按已观看时长计算")
+                break
+            
+            # 批量为所有需要更多推荐的用户生成新的推荐列表
+            # iteration = 1 时是初始推荐处理后的第一次追加，iteration = 2 时是第二次追加
+            print(f"\n[批量追加推荐] 第{iteration}次追加，为 {len(users_need_more):,} 个用户生成新的推荐列表...")
+            rec_gen_start = time.time()
+            
+            if hasattr(self.recommender, 'recommend_batch'):
+                # 批量生成推荐（真正批量处理多个用户）
+                exclude_rated_dict = {uid: True for uid in users_need_more}
+                user_ratings_dict = {}
+                for uid in users_need_more:
+                    if len(user_processed_items[uid]) > 0:
+                        user_ratings_dict[uid] = pd.DataFrame(
+                            {'movieId': list(user_processed_items[uid])}
+                        )
+                    else:
+                        user_ratings_dict[uid] = pd.DataFrame({'movieId': []})
+                
+                batch_recs = self.recommender.recommend_batch(
+                    user_ids=users_need_more,
+                    n_recommendations=pre_generate_size,
+                    exclude_rated_dict=exclude_rated_dict,
+                    user_ratings_dict=user_ratings_dict,
+                    user_batch_size=100  # 每次同时处理100个用户
+                )
+                
+                # 追加到现有推荐队列
+                total_new_recs = 0
+                for uid in users_need_more:
+                    raw_recs = batch_recs.get(uid, [])
+                    if raw_recs:
+                        user_agent = self.user_agent_map.get(uid)
+                        new_recs = self._postprocess_recommendations(
+                            uid=uid,
+                            raw_recommendations=raw_recs,
+                            user_agent=user_agent,
+                            user_processed_items=user_processed_items,
+                            user_recent_categories=user_recent_categories,
+                            core_ratio=0.50,
+                            exploration_ratio=0.30,
+                            random_ratio=0.20
+                        )
+                        total_new_recs += len(new_recs)
+                        if uid in user_recommendation_queues:
+                            user_recommendation_queues[uid].extend(new_recs)
+                        else:
+                            user_recommendation_queues[uid] = new_recs
+            else:
+                # 回退到逐个用户推荐
+                try:
+                    from tqdm import tqdm
+                    user_iterator = tqdm(users_need_more, desc="追加推荐", unit="用户")
+                except ImportError:
+                    user_iterator = users_need_more
+                
+                for uid in user_iterator:
+                    raw_recs = self.recommender.recommend(
+                        user_id=uid,
+                        n_recommendations=pre_generate_size,
+                        exclude_rated=True,
+                        user_ratings=pd.DataFrame(
+                            {'movieId': list(user_processed_items[uid])}
+                        ) if len(user_processed_items[uid]) > 0 else None
+                    )
+                    if raw_recs:
+                        user_agent = self.user_agent_map.get(uid)
+                        new_recs = self._postprocess_recommendations(
+                            uid=uid,
+                            raw_recommendations=raw_recs,
+                            user_agent=user_agent,
+                            user_processed_items=user_processed_items,
+                            user_recent_categories=user_recent_categories,
+                            core_ratio=0.50,
+                            exploration_ratio=0.30,
+                            random_ratio=0.20
+                        )
+                        if uid in user_recommendation_queues:
+                            user_recommendation_queues[uid].extend(new_recs)
+                        else:
+                            user_recommendation_queues[uid] = new_recs
+            
+            rec_gen_time = time.time() - rec_gen_start
+            if hasattr(self.recommender, 'recommend_batch'):
+                print(f"  ✓ 批量追加推荐完成 (耗时: {rec_gen_time:.1f}秒, {rec_gen_time/60:.2f}分钟)")
+                print(f"  ✓ 共追加 {total_new_recs:,} 条推荐记录")
+            else:
+                print(f"  ✓ 追加推荐完成 (耗时: {rec_gen_time:.1f}秒, {rec_gen_time/60:.2f}分钟)")
+            
+            # 如果追加后仍然没有新推荐，退出循环
+            if all(not user_recommendation_queues.get(uid, []) for uid in users_need_more):
+                break
+        
+        # 简要进度
+        decision_time = time.time() - decision_start_time
+        completed_users = sum(1 for uid in all_user_ids 
+                              if self.user_agent_map[uid].total_watched_time >= self.target_watch_time)
+        print(f"\n[决策完成] 已处理 {completed_users}/{len(all_user_ids)} 个用户 | 总耗时: {decision_time:.1f}秒 ({decision_time/60:.1f}分钟)")
+        
+        # 本轮结束后，一次性更新 DIN 的 user_history
+        if pending_history_updates:
+            try:
+                history_df = pd.DataFrame(pending_history_updates)
+                self.recommender.update_user_history(history_df)
+                print(f"\n[历史更新] 已将本轮 {len(history_df)} 条正反馈写入 DIN 用户历史（一次性更新）")
+            except Exception as e:
+                print(f"\n[历史更新警告] 更新 DIN 用户历史失败: {e}")
+        
+        # 本轮结束后，一次性更新每个用户在 mem0 中的类别累计观看时长
+        for uid in all_user_ids:
+            user_agent = self.user_agent_map[uid]
+            category_watch = per_user_category_watch_time[uid]
+            if not category_watch:
+                continue
+            for cat_id, watch_minutes in category_watch.items():
+                # 这里将“本轮在该类别新增的观看时长”一次性写入 mem0
+                try:
+                    user_agent._update_category_memory(cat_id, watch_minutes)
+                except Exception:
+                    # 不因 mem0 失败影响整体流程
+                    continue
+        
+        total_time = time.time() - start_time
+        print(f"\n[批量模拟完成]")
+        print(f"  总交互数: {len(all_records)}")
+        print(f"  本轮总耗时: {total_time:.1f}秒 ({total_time / 60:.1f}分钟)")
+        
+        self.interaction_records = all_records
+        return all_records
+    
+    def simulate_all_users(self, **kwargs) -> List[Dict]:
+        """
+        兼容接口：simulate_all_users_batch的别名
+        """
+        return self.simulate_all_users_batch(**kwargs)
+    
+    def save_interactions(self, output_path: str):
+        """
+        保存交互记录到CSV文件
+        
+        Args:
+            output_path: 输出文件路径
+        """
+        if len(self.interaction_records) == 0:
+            print("警告: 没有交互记录可保存")
+            return
+        
+        df = pd.DataFrame(self.interaction_records)
+        df.to_csv(output_path, index=False, encoding='utf-8-sig')
+        print(f"交互记录已保存到: {output_path}")
+    
+    def get_interaction_summary(self) -> Dict:
+        """
+        获取交互摘要统计
+        
+        Returns:
+            摘要统计字典
+        """
+        if len(self.interaction_records) == 0:
+            # 返回包含所有必需键的空字典，避免KeyError
+            return {
+                'total_interactions': 0,
+                'total_watched': 0,
+                'watch_rate': 0.0,
+                'total_watch_time': 0.0,
+                'avg_watch_time_per_item': 0.0,
+                'num_users': 0,
+                'num_items': 0,
+                'avg_interactions_per_user': 0.0,
+                'user_stats': []
+            }
+        
+        df = pd.DataFrame(self.interaction_records)
+        
+        # 转换为Python原生类型（避免JSON序列化错误）
+        def convert_to_python_type(val):
+            """将numpy/pandas类型转换为Python原生类型"""
+            if pd.isna(val):
+                return None
+            if isinstance(val, (np.integer, np.int64, np.int32)):
+                return int(val)
+            elif isinstance(val, (np.floating, np.float64, np.float32)):
+                return float(val)
+            elif isinstance(val, (bool, np.bool_)):
+                return bool(val)
+            return val
+        
+        # 注意: 交互记录中的 watch_time 字段单位是"秒"
+        # 为了便于理解，这里的统计结果统一转换为"分钟"
+        total_watch_time_seconds = float(df['watch_time'].sum())
+        avg_watch_time_per_item_seconds = (
+            float(df[df['watched']]['watch_time'].mean())
+            if df['watched'].sum() > 0 else 0.0
+        )
+        
+        summary = {
+            'total_interactions': int(len(df)),
+            'total_watched': int(df['watched'].sum()),
+            'watch_rate': float(df['watched'].mean()),
+            # 转换为分钟
+            'total_watch_time': total_watch_time_seconds / 60.0,
+            'avg_watch_time_per_item': avg_watch_time_per_item_seconds / 60.0,
+            'num_users': int(df['user_id'].nunique()),
+            'num_items': int(df['item_id'].nunique()),
+            'avg_interactions_per_user': float(len(df) / df['user_id'].nunique()) if df['user_id'].nunique() > 0 else 0.0
+        }
+        
+        # 按用户统计
+        user_stats = df.groupby('user_id').agg({
+            'watched': ['sum', 'count'],
+            'watch_time': 'sum'
+        }).reset_index()
+        user_stats.columns = ['user_id', 'watched_count', 'total_interactions', 'total_watch_time']
+        
+        # 转换用户统计数据中的类型
+        user_stats_dict = user_stats.to_dict('records')
+        for stat in user_stats_dict:
+            for key, val in stat.items():
+                stat[key] = convert_to_python_type(val)
+        
+        summary['user_stats'] = user_stats_dict
+        
+        return summary
+
+
+
