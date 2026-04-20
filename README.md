@@ -68,13 +68,3 @@ Data and model paths should point to the main project’s `data/` or your local 
 | `--resume_from_round` / `--resume_from_dir` | Resume from a previous run |
 
 For all options: `python run_interaction_simulation_1w.py --help`.
-
-## Recommendation Algorithm and Config
-
-- The main pipeline uses **DIN** only (`algorithm/DIN.py`). Its config is `DIN_CONFIG` in `recommendersys/config.py`.
-- LLM settings are in `LLM_CONFIG` in the same file; you can switch to environment variables or placeholders as needed.
-
-## Relation to the Main Project
-
-- This directory contains **only code that is safe to open-source**. It is usually used alongside the main project `information_cocoon`: data, global dependencies, and full algorithm set live in the main repo.
-- For a **fully self-contained release** (with README, dependencies, and data instructions), see the `open_release/` directory in the repository.
