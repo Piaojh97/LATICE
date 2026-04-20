@@ -1,6 +1,6 @@
 """
-批量交互模拟器：使用批量推荐和批量决策大幅提升性能
-一次性为所有用户批量推荐，然后批量处理用户决策
+Batch interaction simulator：Dramatically improve performance using batch recommendations and batch decisions
+Batch recommendations for all users at once，Then batch process user decisions
 """
 
 import pandas as pd
@@ -14,7 +14,7 @@ from collections import defaultdict
 from agent.user_agent import UserAgent
 from interaction.item_recommender import ItemRecommender
 
-# 尝试导入并行决策函数
+# Try importing a parallel decision function
 try:
     from agent.user_agent_parallel import batch_decide_clicks_ray, batch_decide_clicks_parallel_rule_based
     PARALLEL_DECISION_AVAILABLE = True
@@ -22,7 +22,7 @@ try:
 except ImportError:
     PARALLEL_DECISION_AVAILABLE = False
     PARALLEL_RULE_DECISION_AVAILABLE = False
-    print("警告: 无法导入并行决策函数，将使用顺序决策")
+    print("warn: Unable to import parallel decision function，Sequential decision making will be used")
     try:
         from agent.user_agent_parallel import batch_decide_clicks_parallel_rule_based
         PARALLEL_RULE_DECISION_AVAILABLE = True
@@ -32,8 +32,8 @@ except ImportError:
 
 class BatchInteractionSimulator2:
     """
-    批量交互模拟器类：使用批量推荐和批量决策
-    大幅提升性能，适合大规模用户模拟（1000+用户）
+    Batch interaction simulator class：Use batch recommendations and batch decisions
+    Dramatically improve performance，Suitable for large-scale user simulation（1000+user）
     """
     
     def __init__(self, recommender, items_df: pd.DataFrame, 
@@ -45,18 +45,18 @@ class BatchInteractionSimulator2:
                  round_num: int = 1,
                  output_dir: Optional[str] = None):
         """
-        初始化批量交互模拟器
+        Initialize the batch interaction simulator
         
         Args:
-            recommender: 训练好的推荐系统（DINRecommender），必须支持recommend_batch方法
-            items_df: 物品DataFrame，需包含pid和level_1_id列
-            user_agents: 用户Agent列表
-            target_watch_time: 目标观看时长（分钟），默认300分钟（5小时）
-            round_num: 当前轮次编号（用于判断是否为第一轮，默认1）
-            output_dir: 输出目录（用于保存/加载第一轮推荐列表，默认None）
-            training_data: 训练数据列表，用于训练CategoryDistributionRecommender
-            use_parallel_decision: 是否使用并行决策（Ray），默认False
-            n_workers: 并行工作进程数（默认64）
+            recommender: Well-trained recommendation system（DINRecommender），Must supportrecommend_batchmethod
+            items_df: thingDataFrame，Need to includepidandlevel_1_idList
+            user_agents: userAgentlist
+            target_watch_time: Target watch time（minute），default300minute（5Hour）
+            round_num: Current round number（Used to determine whether it is the first round，default1）
+            output_dir: Output directory（for saving/Load the first round recommendation list，defaultNone）
+            training_data: Training data list，for trainingCategoryDistributionRecommender
+            use_parallel_decision: Whether to use parallel decision making（Ray），defaultFalse
+            n_workers: Number of parallel worker processes（default64）
         """
         self.recommender = recommender
         self.items_df = items_df
@@ -67,40 +67,40 @@ class BatchInteractionSimulator2:
         self.round_num = round_num
         self.output_dir = output_dir
         
-        # 设置所有用户Agent的当前轮次
-        # 同时设置多个可能的属性名，以兼容规则文件中使用的不同属性名
+        # Set up all usersAgentthe current round of
+        # Set multiple possible property names at the same time，to be compatible with different attribute names used in rule files
         for agent in user_agents:
             agent.current_round = round_num
             agent.interaction_round = round_num
-            # 兼容使用 current_round_num 的规则（如规则 "3030725246"）
+            # Compatible with current_round_num rules（as rules "3030725246"）
             agent.current_round_num = round_num
-            # 兼容使用 _current_round 的规则（如规则 "3467460455"）
+            # Compatible with _current_round rules（as rules "3467460455"）
             agent._current_round = round_num
         
-        # 构建物品ID到类别的映射
-        # 关键修复：优先使用DIN模型的item_category_map，如果不存在则从items_df构建
+        # Build itemsIDMapping to categories
+        # critical fix：priority useDINmodelitem_category_map，If it does not exist then start fromitems_dfbuild
         self.item_to_category = self._build_item_category_map()
         
-        # 如果DIN模型有item_category_map，优先使用它（确保类别映射一致性）
+        # ifDINThe model hasitem_category_map，use it first（Ensure category mapping consistency）
         if hasattr(recommender, 'item_category_map') and recommender.item_category_map is not None:
-            # 合并DIN模型的类别映射（优先级更高）
+            # mergeDINModel's class mapping（higher priority）
             din_category_map = recommender.item_category_map
-            # 确保所有物品都使用DIN模型的类别映射
+            # Make sure all items are usedDINModel's class mapping
             for item_id, category_id in din_category_map.items():
-                # 支持整数和字符串类型的key
+                # Supports integer and string typeskey
                 if isinstance(item_id, str):
                     item_id_int = int(item_id)
                     self.item_to_category[item_id_int] = category_id
                 else:
                     self.item_to_category[item_id] = category_id
-                    self.item_to_category[str(item_id)] = category_id  # 同时支持字符串key
+                    self.item_to_category[str(item_id)] = category_id  # Also supports stringskey
             
-            print(f"已使用DIN模型的类别映射（包含 {len(din_category_map)} 个物品，{len(set(din_category_map.values()))} 个类别）")
+            print(f"Already usedDINModel's class mapping（Include {len(din_category_map)} items，{len(set(din_category_map.values()))} categories）")
         
-        # 构建用户ID到UserAgent的映射
+        # Build userIDarriveUserAgentmapping
         self.user_agent_map = {agent.user_id: agent for agent in user_agents}
         
-        # 计算所有用户的 m_ratio 值，用于判断 top 10% 高茧房用户（按 cocoon = 1 - m_ratio 计算）
+        # Count all users m_ratio value，used to judge top 10% High cocoon room users（according to cocoon = 1 - m_ratio calculate）
         m_ratios = []
         for agent in user_agents:
             persona = getattr(agent, "persona", {})
@@ -108,42 +108,42 @@ class BatchInteractionSimulator2:
             m_ratios.append(m_ratio)
         
         if m_ratios:
-            # 将 m_ratio 转换为 cocoon（越高表示茧房越严重）
+            # Will m_ratio Convert to cocoon（The higher the number, the more serious the cocoon is.）
             cocoons = [np.clip(1.0 - m, 0.0, 1.0) for m in m_ratios]
-            # 计算 cocoon 的 top 10% 阈值（90 分位）
+            # calculate cocoon of top 10% threshold（90 Quantile）
             sorted_cocoons = sorted(cocoons, reverse=True)
             top_10_percent_index = max(0, int(len(sorted_cocoons) * 0.1) - 1)
             if top_10_percent_index < len(sorted_cocoons):
                 self.cocoon_top_10_percent_threshold = sorted_cocoons[top_10_percent_index]
             else:
                 self.cocoon_top_10_percent_threshold = sorted_cocoons[-1]
-            print(f"  所有用户中 cocoon top 10% 阈值: {self.cocoon_top_10_percent_threshold:.4f}")
+            print(f"  among all users cocoon top 10% threshold: {self.cocoon_top_10_percent_threshold:.4f}")
         else:
-            # 默认阈值：偏高，表示只有极端高茧房时才触发硬过滤
+            # Default threshold：On the high side，Indicates that hard filtering is only triggered when the room is extremely high
             self.cocoon_top_10_percent_threshold = 0.9
         
-        # 交互记录
+        # Interaction record
         self.interaction_records = []
         
-        # 失败用户列表（用于第一轮交互时记录无法编译的用户）
+        # Failed user list（Used to record users who cannot compile during the first round of interaction）
         self.failed_users = set()
         
         if self.use_parallel_decision:
-            print(f"[OK] 启用并行决策（Ray，{n_workers}个工作进程）")
+            print(f"[OK] Enable parallel decision-making（Ray，{n_workers}work processes）")
         else:
             if use_parallel_decision and not PARALLEL_DECISION_AVAILABLE:
-                print("[WARNING] 并行决策不可用，将使用顺序决策")
+                print("[WARNING] Parallel decision making is not available，Sequential decision making will be used")
     
     def _build_item_category_map(self) -> Dict[int, int]:
         """
-        构建物品ID到类别的映射（直接使用物品数据中的类别ID，不需要映射）
+        Build itemsIDMapping to categories（Use categories directly from item dataID，No mapping required）
         
         Returns:
             {item_id: category_id}
         """
         item_to_category = {}
         
-        # 确定类别ID列名（优先使用category_id，如果没有则使用sv3_category，再没有则使用level_1_id）
+        # Determine categoryIDList（priority usecategory_id，If not then usesv3_category，If there is no more, uselevel_1_id）
         category_col = None
         if 'category_id' in self.items_df.columns:
             category_col = 'category_id'
@@ -153,80 +153,80 @@ class BatchInteractionSimulator2:
             category_col = 'level_1_id'
         
         if category_col is None:
-            print("警告: 物品DataFrame中未找到'category_id', 'sv3_category'或'level_1_id'列，将使用默认类别1")
+            print("warn: thingDataFrameNot found in'category_id', 'sv3_category'or'level_1_id'List，Default category will be used1")
             for _, row in self.items_df.iterrows():
                 item_id = int(row['pid'])
-                item_to_category[item_id] = 1  # 默认类别1
+                item_to_category[item_id] = 1  # Default category1
             return item_to_category
 
         for _, row in self.items_df.iterrows():
             try:
                 item_id = int(row['pid'])
-                # 处理NaN值：如果类别值为NaN，使用默认类别
+                # deal withNaNvalue：If the category value isNaN，Use default categories
                 category_val = row[category_col]
                 if pd.isna(category_val):
-                    item_to_category[item_id] = 6  # 默认类别6
+                    item_to_category[item_id] = 6  # Default category6
                     continue
                 
-                # 尝试转换为整数
+                # Try converting to integer
                 try:
                     category_id = int(category_val)
                 except (ValueError, TypeError):
-                    item_to_category[item_id] = 6  # 转换失败，使用默认类别6
+                    item_to_category[item_id] = 6  # Conversion failed，Use default categories6
                     continue
                 
-                # 验证类别ID是否在1-39范围内
+                # Verification categoryIDIs there1-39within range
                 if 1 <= category_id <= 39:
                     item_to_category[item_id] = category_id
                 else:
-                    # 如果类别ID无效，使用默认类别6
+                    # if categoryIDinvalid，Use default categories6
                     item_to_category[item_id] = 6
             except (ValueError, TypeError, KeyError) as e:
-                # 如果出现任何错误（如pid不存在、类型转换失败等），使用默认类别
+                # If any errors occur（likepiddoes not exist、Type conversion failure, etc.），Use default categories
                 try:
                     item_id = int(row['pid'])
-                    item_to_category[item_id] = 6  # 默认类别6
+                    item_to_category[item_id] = 6  # Default category6
                 except:
-                    # 如果连pid都无法获取，跳过这一行
+                    # If evenpidCan't get it，skip this line
                     continue
         
         return item_to_category
     
     def _ensure_no_consecutive_same_category(self, recommendations, recent_categories, window_size=5):
         """
-        重排推荐列表，确保连续window_size个物品中避免同类内容重复出现
+        Rearrange recommended list，ensure continuitywindow_sizeAvoid duplication of similar content in items
         
         Args:
-            recommendations: 推荐列表，格式为 [(item_id, score), ...]
-            recent_categories: 用户最近推荐的物品类别列表（最近window_size个）
-            window_size: 窗口大小，默认5
+            recommendations: Recommended list，The format is [(item_id, score), ...]
+            recent_categories: List of item categories recently recommended by users（recentwindow_sizeindivual）
+            window_size: window size，default5
         
         Returns:
-            重排后的推荐列表
+            Recommended list after rearrangement
         """
         if len(recommendations) == 0:
             return []
         
-        # 复制推荐列表，避免修改原列表
+        # Copy recommendation list，Avoid modifying the original list
         remaining_items = list(recommendations)
         reordered_recommendations = []
-        current_window_categories = list(recent_categories)  # 当前窗口的类别列表
+        current_window_categories = list(recent_categories)  # List of categories for the current window
         
         while len(remaining_items) > 0:
-            # 找到下一个可以添加的物品（不与当前窗口中的类别重复）
+            # Find the next item to add（Do not duplicate categories in the current window）
             found = False
             
-            # 首先尝试找到类别不重复的物品
+            # First try to find items with non-duplicate categories
             for i, (item_id, score) in enumerate(remaining_items):
                 item_category = self.item_to_category.get(item_id, 1)
                 
-                # 检查当前窗口（最近window_size个）中是否已有该类别
+                # Check current window（recentwindow_sizeindivual）Does the category already exist in
                 if item_category not in current_window_categories:
-                    # 可以添加
+                    # can be added
                     reordered_recommendations.append((item_id, score))
                     remaining_items.pop(i)
                     
-                    # 更新窗口：添加新类别，移除最旧的类别
+                    # update window：Add new category，Remove oldest category
                     current_window_categories.append(item_category)
                     if len(current_window_categories) > window_size:
                         current_window_categories.pop(0)
@@ -234,16 +234,16 @@ class BatchInteractionSimulator2:
                     found = True
                     break
             
-            # 如果找不到不重复的类别，选择分数最高的物品（允许重复，但尽量保持多样性）
+            # If no unique categories are found，Choose the item with the highest score（Allow duplicates，But try to keep it diverse）
             if not found:
-                # 按分数排序，选择分数最高的
+                # Sort by score，Choose the one with the highest score
                 remaining_items.sort(key=lambda x: x[1], reverse=True)
                 item_id, score = remaining_items.pop(0)
                 item_category = self.item_to_category.get(item_id, 1)
                 
                 reordered_recommendations.append((item_id, score))
                 
-                # 更新窗口
+                # update window
                 current_window_categories.append(item_category)
                 if len(current_window_categories) > window_size:
                     current_window_categories.pop(0)
@@ -252,14 +252,14 @@ class BatchInteractionSimulator2:
     
     def _get_user_watched_items_from_history(self, user_id) -> set:
         """
-        从推荐系统的用户历史中获取所有已观看的物品ID（跨轮次）
+        Get all viewed items from user history of recommendation systemID（Across rounds）
         """
         watched_items = set()
         user_history = getattr(self.recommender, "user_history", None)
         index_item_map = getattr(self.recommender, "index_item_map", None)
         
         if user_history is not None and index_item_map is not None:
-            # 尝试字符串和整数两种类型的key
+            # Try both string and integer typeskey
             uid_str = str(user_id)
             uid_int = user_id
             
@@ -270,7 +270,7 @@ class BatchInteractionSimulator2:
                 history_indices = user_history.get(uid_int, [])
             
             for item_idx in history_indices:
-                # 尝试整数和字符串两种类型
+                # Try both integer and string types
                 item_id = index_item_map.get(item_idx, None)
                 if item_id is None:
                     item_id = index_item_map.get(str(item_idx), None)
@@ -280,7 +280,7 @@ class BatchInteractionSimulator2:
     
     def _get_user_category_preferences(self, user_agent: UserAgent) -> Dict[int, float]:
         """
-        获取用户的类别偏好分布（基于历史观看时长）
+        Get the user's category preference distribution（Based on historical viewing time）
         """
         category_watch_time: Dict[int, float] = {}
         total_watch_time = 0.0
@@ -302,7 +302,7 @@ class BatchInteractionSimulator2:
         n_core: int = 3
     ) -> Tuple[Dict[int, float], Dict[int, float]]:
         """
-        识别用户的核心偏好类别和探索类别
+        Identify users’ core preference categories and exploration categories
         """
         category_preferences = self._get_user_category_preferences(user_agent)
         
@@ -343,19 +343,19 @@ class BatchInteractionSimulator2:
         min_items_per_category: int = 3
     ) -> List[Tuple[int, float]]:
         """
-        根据类别多样性限制推荐列表，实现核心偏好 + 探索的平衡策略
-        （与 parallel 版本逻辑对齐）
+        Limit recommendation list based on category diversity，Implement core preferences + Exploring a balancing strategy
+        （and parallel Version logical alignment）
         """
         if len(recommendations) == 0:
             return []
         
-        # 按类别分组推荐
+        # Recommendations grouped by category
         recommendations_by_category: Dict[int, List[Tuple[int, float]]] = {}
         for item_id, score in recommendations:
             category = self.item_to_category.get(item_id, 1)
             recommendations_by_category.setdefault(category, []).append((item_id, score))
         
-        # 获取用户的核心偏好类别和探索类别
+        # Get the user's core preference categories and exploration categories
         core_categories, exploration_categories = self._identify_core_preference_categories(
             user_agent, n_core=n_core_categories
         )
@@ -363,7 +363,7 @@ class BatchInteractionSimulator2:
         total_items = len(recommendations)
         limited_recommendations: List[Tuple[int, float]] = []
         
-        # 如果没有偏好历史（新用户），优先使用 persona 的类别分布
+        # If there is no preference history（new user），priority use persona Category distribution of
         if len(core_categories) == 0:
             persona = getattr(user_agent, "persona", None)
             if isinstance(persona, dict) and "content_preferences" in persona:
@@ -392,7 +392,7 @@ class BatchInteractionSimulator2:
                     except (ValueError, TypeError, KeyError):
                         pass
             
-            # 如果 persona 不可用，使用推荐分数排序的 Top 类别
+            # if persona Not available，Sorted using recommendation score Top category
             if len(core_categories) == 0 and len(recommendations_by_category) > 0:
                 category_max_scores = {
                     cat: max(s[1] for s in items)
@@ -412,11 +412,11 @@ class BatchInteractionSimulator2:
                         if cat not in core_categories
                     }
         
-        # 单个类别最大占比限制（40%）
+        # Maximum proportion limit for a single category（40%）
         max_category_quota_ratio = 0.40
         max_category_quota = max(1, int(total_items * max_category_quota_ratio))
         
-        # 1. 核心偏好类别
+        # 1. core preference categories
         n_core_items = int(total_items * core_ratio)
         if len(core_categories) > 0:
             total_core_preference = sum(core_categories.values())
@@ -436,7 +436,7 @@ class BatchInteractionSimulator2:
                     )
                     limited_recommendations.extend(items[:category_items])
         
-        # 2. 探索类别
+        # 2. Explore categories
         n_exploration_items = int(total_items * exploration_ratio)
         if len(exploration_categories) > 0 and n_exploration_items > 0:
             n_exploration_categories = min(10, max(5, len(exploration_categories)))
@@ -462,7 +462,7 @@ class BatchInteractionSimulator2:
             exploration_items_pool.sort(key=lambda x: x[1], reverse=True)
             limited_recommendations.extend(exploration_items_pool[:n_exploration_items])
         
-        # 3. 如果还有剩余位置，从所有类别中补充（但受40%限制）
+        # 3. If there are still places left，Replenish from all categories（But accept40%limit）
         remaining_slots = total_items - len(limited_recommendations)
         if remaining_slots > 0:
             added_items = {item_id for item_id, _ in limited_recommendations}
@@ -487,7 +487,7 @@ class BatchInteractionSimulator2:
             all_remaining_items.sort(key=lambda x: x[1], reverse=True)
             limited_recommendations.extend(all_remaining_items[:remaining_slots])
         
-        # 最终检查：确保单个类别不超过40%
+        # final inspection：Ensure that a single category does not exceed40%
         final_category_counts: Dict[int, int] = {}
         for item_id, _ in limited_recommendations:
             cat = self.item_to_category.get(item_id, 1)
@@ -514,8 +514,8 @@ class BatchInteractionSimulator2:
         ratio_random: float = 0.2
     ) -> List[Tuple[int, float]]:
         """
-        在推荐列表中添加随机物品（约80%偏好 + 20%随机），确保随机物品覆盖更多类别
-        （与 parallel 版本逻辑对齐，去掉显式 recommender 依赖）
+        Add random items to recommended list（about80%Preference + 20%random），Ensure random items cover more categories
+        （and parallel Version logical alignment，remove explicit recommender rely）
         """
         if len(recommendations) == 0:
             return []
@@ -601,44 +601,44 @@ class BatchInteractionSimulator2:
         enable_hard_filter: bool = True
     ) -> List[Tuple[int, float]]:
         """
-        老年优先的茧房强度校准器：根据用户年龄分类处理
-        - 51岁以下：只使用batch0逻辑的重排（类别多样性、随机探索、连续去重）
-        - 51岁以上：在batch0重排基础上进行batch2特异性重排（使用 m_ratio 作为干预强度旋钮，对老年用户设置更严格的目标）
+        Elderly-first cocoon strength calibrator：Classification based on user age
+        - 51under the age of：only usebatch0logical rearrangement（category diversity、Random exploration、Continuous deduplication）
+        - 51years and above：existbatch0Based on rearrangementbatch2specific rearrangement（use m_ratio as intervention intensity knob，Set tougher goals for older users）
         
         Args:
-            uid: 用户ID
-            raw_recommendations: 候选列表 C（已按推荐系统计算的分数从高到低排好，带 rel(i)）
-            user_agent: 用户Agent
-            user_processed_items: 用户已处理物品集合
-            user_recent_categories: 用户最近推荐的物品类别列表
-            core_ratio: 核心类别占比（默认0.50，batch0规则）
-            exploration_ratio: 探索类别占比（默认0.30，batch0规则）
-            random_ratio: 随机物品占比（默认0.20，batch0规则）
-            K: 输出长度（如果为None，使用raw_recommendations的长度）
-            L: 最近L次观看历史（用于计算新颖度，默认20）
-            w0: 基础干预强度（默认0.1）
-            a: 茧房程度系数（默认0.3）
-            b: 老年用户系数（默认0.2）
-            w_max: 最大干预强度（默认1.0）
-            enable_hard_filter: 是否启用硬过滤（高茧房用户，默认True）
+            uid: userID
+            raw_recommendations: Candidate list C（Ranked from high to low by scores calculated by the recommendation system，bring rel(i)）
+            user_agent: userAgent
+            user_processed_items: Collection of items processed by the user
+            user_recent_categories: List of item categories recently recommended by users
+            core_ratio: Proportion of core categories（default0.50，batch0rule）
+            exploration_ratio: Explore category share（default0.30，batch0rule）
+            random_ratio: Proportion of random items（default0.20，batch0rule）
+            K: Output length（if forNone，useraw_recommendationslength）
+            L: recentLView history（used to calculate novelty，default20）
+            w0: Basic intervention intensity（default0.1）
+            a: Cocoon room degree coefficient（default0.3）
+            b: Elderly user coefficient（default0.2）
+            w_max: maximum intervention intensity（default1.0）
+            enable_hard_filter: Whether to enable hard filtering（High cocoon room users，defaultTrue）
         
         Returns:
-            处理后的推荐列表，长度为K
+            Processed recommendation list，The length isK
         """
         if not raw_recommendations:
             return []
         
-        # 确定输出长度K
+        # Determine output lengthK
         if K is None:
             K = len(raw_recommendations)
         K = min(K, len(raw_recommendations))
         
-        # 【步骤0】先应用 batch0 的基础规则：类别多样性 + 随机探索 + 连续去重
-        # 历史已观看（跨轮次） + 本轮已处理（观看或拒绝）
+        # 【step0】Apply first batch0 basic rules：category diversity + Random exploration + Continuous deduplication
+        # History viewed（Across rounds） + This round has been processed（View or reject）
         historical_watched = self._get_user_watched_items_from_history(uid)
         all_watched_items = historical_watched | user_processed_items.get(uid, set())
         
-        # 1) 类别多样性约束
+        # 1) Category diversity constraints
         recommendations = self._limit_recommendations_by_category_diversity(
             raw_recommendations,
             user_agent=user_agent,
@@ -648,74 +648,74 @@ class BatchInteractionSimulator2:
             min_items_per_category=3
         )
         
-        # 2) 添加随机探索物品
+        # 2) Added random exploration items
         recommendations = self._add_random_items_to_recommendations(
             recommendations,
             all_watched_items=all_watched_items,
             ratio_random=random_ratio
         )
         
-        # 3) 限制连续5个推荐中同类重复
+        # 3) limit contiguous5Duplicates of the same type in recommendations
         recommendations = self._ensure_no_consecutive_same_category(
             recommendations,
             recent_categories=user_recent_categories.get(uid, []),
             window_size=5
         )
         
-        # 【步骤1】在此基础上应用老年优先的茧房强度校准器
-        # 获取用户信息
+        # 【step1】On this basis, apply the elderly-first cocoon strength calibrator
+        # Get user information
         persona = getattr(user_agent, "persona", {})
         age = persona.get('age', 30)
         
-        # 【修改】51岁以下的用户统一只使用batch0逻辑的重排
+        # 【Revise】51Users under the age of 10 can only usebatch0logical rearrangement
         if age < 51:
-            # 确定输出长度K
+            # Determine output lengthK
             if K is None:
                 K = len(recommendations)
             K = min(K, len(recommendations))
             return recommendations[:K]
         
-        # 51岁以上的用户使用在batch0重排基础上进行的进一步batch2特异性重排
-        m_ratio = persona.get('m_ratio', 0.5)  # m_ratio值，越低表示茧房程度越高
+        # 51Users over the age of 10 usebatch0A further step based on rearrangementbatch2specific rearrangement
+        m_ratio = persona.get('m_ratio', 0.5)  # m_ratiovalue，The lower the value, the higher the degree of cocooning.
         
-        # 将 m_ratio 转换为 cocoon 值（茧房程度，越高表示陷入越严重）
-        # m_ratio 越低 -> cocoon 越高（陷入越严重）
-        # m_ratio 越高 -> cocoon 越低（陷入越不严重）
+        # Will m_ratio Convert to cocoon value（cocoon level，The higher the number, the more serious the situation is.）
+        # m_ratio The lower -> cocoon The higher（The more serious the fall）
+        # m_ratio The higher -> cocoon The lower（The less serious it is to fall into）
         cocoon = np.clip(1.0 - m_ratio, 0.0, 1.0)
         
-        # 判断是否为老年用户（51岁以上，只要使用特异性重排就加强干预程度）
+        # Determine whether it is an elderly user（51years and above，Increase the level of intervention whenever specific rearrangements are used）
         is_old = 1 if age >= 51 else 0
         
-        # 计算干预强度 w
+        # Calculate intervention intensity w
         w = w0 + a * cocoon + b * is_old
-        w = max(0.0, min(w, w_max))  # clamp 到 [0, w_max]
+        w = max(0.0, min(w, w_max))  # clamp arrive [0, w_max]
         
-        # 获取用户最近L次观看历史
+        # Get the user's latestLView history
         recent_watched_items = set()
         watched_items = getattr(user_agent, "watched_items", [])
-        # watched_items 是列表，按时间顺序，最后的是最近的
+        # watched_items is a list，in chronological order，The last is the most recent
         for item_tuple in watched_items[-L:]:
             if len(item_tuple) >= 1:
                 item_id = item_tuple[0]
                 recent_watched_items.add(item_id)
         
-        # 步骤2: 对 batch0 处理后的推荐列表做分数再计算
-        # 定义"新颖度" novel(i)：若 i 在最近 L 次观看中出现过，novel(i)=0；否则 novel(i)=1
-        # 新分数：score(i) = rel(i) + w * novel(i)
+        # step2: right batch0 The processed recommendation list is scored and then calculated.
+        # definition"novelty" novel(i)：like i in recent times L Appeared in views，novel(i)=0；otherwise novel(i)=1
+        # new score：score(i) = rel(i) + w * novel(i)
         rescored_recommendations = []
         for item_id, rel_score in recommendations:
-            # 计算新颖度
+            # Calculate novelty
             novel = 0.0 if item_id in recent_watched_items else 1.0
-            # 计算新分数
+            # Calculate new score
             new_score = rel_score + w * novel
             rescored_recommendations.append((item_id, new_score))
         
-        # 步骤3: 按新分数重排
+        # step3: Reorder by new score
         rescored_recommendations.sort(key=lambda x: x[1], reverse=True)
         
-        # 步骤4: 可选硬过滤 - 如果用户 cocoon 极高（top 10%），最近 L 看过的一律不进 Top-K
+        # step4: Optional hard filtering - If the user cocoon extremely high（top 10%），recent L Anyone who has seen it will not be admitted. Top-K
         if enable_hard_filter and cocoon >= getattr(self, 'cocoon_top_10_percent_threshold', 0.9):
-            # 硬过滤：排除最近 L 次观看过的物品
+            # hard filter：exclude recent L Viewed items
             filtered_recommendations = []
             for item_id, score in rescored_recommendations:
                 if item_id not in recent_watched_items:
@@ -723,7 +723,7 @@ class BatchInteractionSimulator2:
                 if len(filtered_recommendations) >= K:
                     break
             
-            # 如果过滤后不足K个，从剩余候选中补充（排除最近L次观看的）
+            # If there is not enough after filteringKindivual，Supplement from remaining candidates（exclude recentLviews）
             if len(filtered_recommendations) < K:
                 remaining_slots = K - len(filtered_recommendations)
                 filtered_item_ids = {item_id for item_id, _ in filtered_recommendations}
@@ -736,18 +736,18 @@ class BatchInteractionSimulator2:
             
             final_recommendations = filtered_recommendations[:K]
         else:
-            # 不使用硬过滤，直接取前K个
+            # No hard filtering is used，Take directly beforeKindivual
             final_recommendations = rescored_recommendations[:K]
         
-        # 【修复】在分数重排和硬过滤后，再次应用连续去重约束，确保最终结果满足"5个连续物品不出现重复类别"的约束
-        # 这很重要，因为分数重排和硬过滤可能会破坏之前应用的连续去重约束
+        # 【repair】After score rearrangement and hard filtering，Apply the continuous deduplication constraint again，Ensure the final result satisfies"5consecutive items without duplicate categories"constraints
+        # it's important，Because score rearrangement and hard filtering may break previously applied continuous deduplication constraints
         final_recommendations = self._ensure_no_consecutive_same_category(
             final_recommendations,
             recent_categories=user_recent_categories.get(uid, []),
             window_size=5
         )
         
-        # 再次截断到K个（因为重排后可能长度变化）
+        # Truncated again toKindivual（Because the length may change after rearrangement）
         final_recommendations = final_recommendations[:K]
         
         return final_recommendations
@@ -765,23 +765,23 @@ class BatchInteractionSimulator2:
         K: Optional[int] = None
     ) -> List[Tuple[int, float]]:
         """
-        仅应用batch0逻辑的后处理（类别多样性 + 随机探索 + 连续去重）
+        Apply onlybatch0logical post-processing（category diversity + Random exploration + Continuous deduplication）
         
-        用于51岁以下用户，只执行batch0重排逻辑。
+        used for51Users under the age of，Execute onlybatch0Rearrange logic。
         """
         if not raw_recommendations:
             return []
         
-        # 确定输出长度K
+        # Determine output lengthK
         if K is None:
             K = len(raw_recommendations)
         K = min(K, len(raw_recommendations))
         
-        # 历史已观看（跨轮次） + 本轮已处理（观看或拒绝）
+        # History viewed（Across rounds） + This round has been processed（View or reject）
         historical_watched = self._get_user_watched_items_from_history(uid)
         all_watched_items = historical_watched | user_processed_items.get(uid, set())
         
-        # 1) 类别多样性约束
+        # 1) Category diversity constraints
         recommendations = self._limit_recommendations_by_category_diversity(
             raw_recommendations,
             user_agent=user_agent,
@@ -791,21 +791,21 @@ class BatchInteractionSimulator2:
             min_items_per_category=3
         )
         
-        # 2) 添加随机探索物品
+        # 2) Added random exploration items
         recommendations = self._add_random_items_to_recommendations(
             recommendations,
             all_watched_items=all_watched_items,
             ratio_random=random_ratio
         )
         
-        # 3) 限制连续5个推荐中同类重复
+        # 3) limit contiguous5Duplicates of the same type in recommendations
         recommendations = self._ensure_no_consecutive_same_category(
             recommendations,
             recent_categories=user_recent_categories.get(uid, []),
             window_size=5
         )
         
-        # 截断到K个
+        # Truncated toKindivual
         recommendations = recommendations[:K]
         
         return recommendations
@@ -823,28 +823,28 @@ class BatchInteractionSimulator2:
         **kwargs
     ) -> Dict[int, List[Tuple[int, float]]]:
         """
-        批量后处理推荐列表：在批量计算出初始推荐列表后，先对用户进行分类
-        - 51岁以下：只执行batch0重排
-        - 51岁以上：执行batch0 + batch2特异性重排（老年优先的茧房强度校准器）
+        Batch post-processing recommendation list：After calculating the initial recommendation list in batches，First classify users
+        - 51under the age of：Execute onlybatch0rearrange
+        - 51years and above：implementbatch0 + batch2specific rearrangement（Elderly-first cocoon strength calibrator）
         
         Args:
-            user_ids: 用户ID列表
-            batch_raw_recommendations: 批量原始推荐结果 {uid: [(item_id, score), ...]}
-            user_processed_items: 用户已处理物品集合
-            user_recent_categories: 用户最近推荐的物品类别列表
-            core_ratio: 核心类别占比
-            exploration_ratio: 探索类别占比
-            random_ratio: 随机物品占比
-            K: 输出长度
-            **kwargs: 其他参数（传递给单个用户处理方法）
+            user_ids: userIDlist
+            batch_raw_recommendations: Batch original recommendation results {uid: [(item_id, score), ...]}
+            user_processed_items: Collection of items processed by the user
+            user_recent_categories: List of item categories recently recommended by users
+            core_ratio: Proportion of core categories
+            exploration_ratio: Explore category share
+            random_ratio: Proportion of random items
+            K: Output length
+            **kwargs: Other parameters（Passed to individual user handling methods）
         
         Returns:
-            处理后的推荐列表 {uid: [(item_id, score), ...]}
+            Processed recommendation list {uid: [(item_id, score), ...]}
         """
-        # 批量处理结果
+        # Batch processing results
         batch_processed = {}
         
-        # 【步骤1】先对用户进行分类：按年龄分组
+        # 【step1】First classify users：Group by age
         users_under_51 = []
         users_51_plus = []
         
@@ -861,14 +861,14 @@ class BatchInteractionSimulator2:
             else:
                 users_51_plus.append(uid)
         
-        print(f"  [用户分类] 51岁以下: {len(users_under_51)} 个用户, 51岁以上: {len(users_51_plus)} 个用户")
+        print(f"  [User classification] 51under the age of: {len(users_under_51)} users, 51years and above: {len(users_51_plus)} users")
         
-        # 【步骤2】51岁以下用户：只执行batch0重排
+        # 【step2】51Users under the age of：Execute onlybatch0rearrange
         if users_under_51:
             try:
                 from tqdm import tqdm
                 if len(users_under_51) > 50:
-                    user_iterator = tqdm(users_under_51, desc="后处理(51岁以下)", unit="用户", leave=False)
+                    user_iterator = tqdm(users_under_51, desc="Post-processing(51under the age of)", unit="user", leave=False)
                 else:
                     user_iterator = users_under_51
             except ImportError:
@@ -885,7 +885,7 @@ class BatchInteractionSimulator2:
                     batch_processed[uid] = []
                     continue
                 
-                # 只应用batch0逻辑
+                # only applybatch0logic
                 processed = self._postprocess_recommendations_batch0_only(
                     uid=uid,
                     raw_recommendations=raw_recs,
@@ -899,12 +899,12 @@ class BatchInteractionSimulator2:
                 )
                 batch_processed[uid] = processed
         
-        # 【步骤3】51岁以上用户：执行batch0 + batch2特异性重排
+        # 【step3】51Users over the age of：implementbatch0 + batch2specific rearrangement
         if users_51_plus:
             try:
                 from tqdm import tqdm
                 if len(users_51_plus) > 50:
-                    user_iterator = tqdm(users_51_plus, desc="后处理(51岁以上)", unit="用户", leave=False)
+                    user_iterator = tqdm(users_51_plus, desc="Post-processing(51years and above)", unit="user", leave=False)
                 else:
                     user_iterator = users_51_plus
             except ImportError:
@@ -921,7 +921,7 @@ class BatchInteractionSimulator2:
                     batch_processed[uid] = []
                     continue
                 
-                # 应用batch0 + batch2特异性重排
+                # applicationbatch0 + batch2specific rearrangement
                 processed = self._postprocess_recommendations(
                     uid=uid,
                     raw_recommendations=raw_recs,
@@ -942,22 +942,22 @@ class BatchInteractionSimulator2:
                                  predicted_score, click, user_watched_items, 
                                  round_records, pending_history_updates, user_finished):
         """
-        处理单个决策结果（提取为独立方法以便复用）
+        Process the results of a single decision（Extract into independent methods for reuse）
         
         Args:
-            round_num: 轮次编号
-            uid: 用户ID
-            user_agent: 用户Agent
-            item_id: 物品ID
-            category_id: 类别ID
-            predicted_score: 预测分数
-            click: 是否点击
-            user_watched_items: 用户已观看物品集合
-            round_records: 本轮交互记录列表
-            pending_history_updates: 待更新的历史记录列表
-            user_finished: 用户完成状态字典
+            round_num: round number
+            uid: userID
+            user_agent: userAgent
+            item_id: thingID
+            category_id: categoryID
+            predicted_score: predicted score
+            click: Whether to click
+            user_watched_items: The user has viewed the item collection
+            round_records: List of interaction records for this round
+            pending_history_updates: List of history records to be updated
+            user_finished: User completion status dictionary
         """
-        # 记录交互
+        # Record interaction
         record = {
             'round': round_num,
             'user_id': uid,
@@ -972,11 +972,11 @@ class BatchInteractionSimulator2:
         round_records.append(record)
         
         if click:
-            # 如果点击，记录观看时长
-            duration_seconds = 300.0  # 默认5分钟 = 300秒
+            # If click，Record viewing time
+            duration_seconds = 300.0  # default5minute = 300Second
             duration_minutes = duration_seconds / 60.0
             
-            # 用户决策观看时长
+            # Users decide how long to watch
             watch, watch_time_minutes = user_agent.decide_watch(
                 item_id=item_id,
                 item_category=category_id,
@@ -985,22 +985,22 @@ class BatchInteractionSimulator2:
             )
             
             if watch:
-                # 更新用户状态
+                # Update user status
                 user_agent.total_watched_time += watch_time_minutes
-                # 确保 item_id 是整数类型
+                # make sure item_id is an integer type
                 item_id_int = int(item_id) if not isinstance(item_id, int) else item_id
                 user_agent.watched_items.append((item_id_int, category_id, watch_time_minutes))
                 user_agent.current_category_watch_time[category_id] = \
                     user_agent.current_category_watch_time.get(category_id, 0.0) + watch_time_minutes
                 
-                # 更新记录
-                record['watch_time'] = watch_time_minutes * 60.0  # 转换为秒
+                # Update record
+                record['watch_time'] = watch_time_minutes * 60.0  # Convert to seconds
                 record['cumulative_watch_time'] = user_agent.total_watched_time
                 
-                # 标记为已观看
+                # Mark as watched
                 user_watched_items[uid].add(item_id)
                 
-                # 【优化】收集需要更新历史的交互，延迟批量更新
+                # 【optimization】Collect interactions that need to update history，Delay batch updates
                 pending_history_updates.append({
                     'userId': uid,
                     'movieId': item_id,
@@ -1008,12 +1008,12 @@ class BatchInteractionSimulator2:
                     'Timestamp': int(time.time())
                 })
                 
-                # 检查是否达到目标时长
+                # Check if target duration is reached
                 if user_agent.total_watched_time >= self.target_watch_time:
                     user_finished[uid] = True
         else:
-            # 用户拒绝的物品也标记为已处理，避免下一批次重复推荐
-            # 注意：虽然叫watched_items，但实际上用于排除所有已处理的物品
+            # Items rejected by the user are also marked as processed，Avoid repeated recommendations in the next batch
+            # Notice：Although calledwatched_items，but actually used to exclude all processed items
             user_watched_items[uid].add(item_id)
     
     def simulate_all_users_batch(
@@ -1024,52 +1024,52 @@ class BatchInteractionSimulator2:
         regenerate_threshold: int = 100
     ) -> List[Dict]:
         """
-        批量模拟所有用户的交互过程（大幅提升性能，优化版）
+        Simulate all user interactions in batches（Dramatically improve performance，Optimized version）
         
-        【新逻辑】每轮开始时为每个用户生成一次推荐列表（例如400个候选），
-        在本轮内部，用户只基于这一份静态推荐列表从上到下依次做点击/观看决策，
-        直到该用户本轮累计观看时长达到 target_watch_time（例如300分钟）或列表耗尽。
-        如果400个都看完了还没达到300min，则把所有未满300min的用户一起批量生成新的400推荐列表。
-        本轮内部不会更新 DIN 的 user_history 和 mem0，只在整轮结束后一次性更新。
+        【new logic】Generate a recommendation list once for each user at the beginning of each round（For example400candidates），
+        inside this round，The user only clicks from top to bottom based on this static recommendation list./Watch the decision，
+        Until the user’s cumulative viewing time in this round reaches target_watch_time（For example300minute）or the list is exhausted。
+        if400I’ve finished reading them all and I haven’t reached the point yet.300min，Then put all the unfulfilled300minusers together to batch generate new400Recommended list。
+        There will be no internal updates this round DIN of user_history and mem0，Only updates once after the entire round is over。
         
         Args:
-            n_recommendations_per_round: 每轮推荐的物品数量（已废弃，保留兼容性）
-            max_rounds: 最大轮数（防止无限循环）
-            batch_size: 批量推荐时的批次大小（一次处理多少个用户）
-            pre_generate_size: 每轮开始时生成的推荐列表大小（默认400）
-            regenerate_threshold: 已废弃，保留兼容性
+            n_recommendations_per_round: Recommended number of items per round（Deprecated，Keep compatibility）
+            max_rounds: Maximum number of rounds（Prevent infinite loops）
+            batch_size: Batch size when recommending in batches（How many users to handle at one time）
+            pre_generate_size: Recommendation list size generated at the start of each round（default400）
+            regenerate_threshold: Deprecated，Keep compatibility
         
         Returns:
-            所有用户的交互记录列表
+            List of interaction records for all users
         """
-        print(f"\n开始批量模拟 {len(self.user_agents)} 个用户的交互（优化版：每轮生成一次推荐列表）...")
-        print(f"批量大小: {batch_size} 用户/批次")
-        print(f"目标观看时长: {self.target_watch_time} 分钟")
-        print(f"每轮初始推荐列表大小: {pre_generate_size} 物品/用户")
-        print(f"优化策略: 每轮开始时为每个用户生成一次推荐列表")
-        print(f"         如果{pre_generate_size}个都看完了还没达到{self.target_watch_time}min，")
-        print(f"         则把所有未满{self.target_watch_time}min的用户一起批量生成新的{pre_generate_size}推荐列表")
+        print(f"\nStart batch simulation {len(self.user_agents)} user interaction（Optimized version：Generate a recommendation list every round）...")
+        print(f"batch size: {batch_size} user/batch")
+        print(f"Target watch time: {self.target_watch_time} minute")
+        print(f"Initial recommendation list size for each round: {pre_generate_size} thing/user")
+        print(f"Optimization strategy: Generate a recommendation list once for each user at the beginning of each round")
+        print(f"         if{pre_generate_size}I’ve finished reading them all and I haven’t reached the point yet.{self.target_watch_time}min，")
+        print(f"         Then put all the unfulfilled{self.target_watch_time}minusers together to batch generate new{pre_generate_size}Recommended list")
         
-        # 记录开始时间
+        # Recording start time
         start_time = time.time()
         
-        # 重置所有用户状态（本轮的临时状态），但不触碰 DIN / mem0 的跨轮次历史
+        # Reset all user status（Temporary status of this round），but don't touch DIN / mem0 cross-round history
         for agent in self.user_agents:
             agent.reset_state()
         
         all_records = []
-        # 获取所有用户ID
+        # Get all usersID
         all_user_ids = [agent.user_id for agent in self.user_agents]
         
-        # 跟踪每个用户最近推荐的物品类别（用于避免连续同类内容重复）
+        # Keep track of each user's most recently recommended item categories（Used to avoid duplication of consecutive similar content）
         user_recent_categories = {uid: [] for uid in all_user_ids}
         
-        # 跟踪每个用户在本轮中已经处理过的物品（观看或拒绝），
-        # 仅用于避免同一轮内重复推荐，不会写回 DIN 的历史
+        # Keep track of the items each user has dealt with this round（View or reject），
+        # Only used to avoid repeated recommendations in the same round，Won't write back DIN history
         user_processed_items = {uid: set() for uid in all_user_ids}
         
-        # 【本轮】为所有用户一次性生成推荐列表（静态列表）
-        # 如果是第一轮，尝试加载已保存的推荐列表
+        # 【This round】Generate recommendation lists for all users at once（static list）
+        # If it is the first round，Try loading a saved recommendation list
         user_recommendation_queues = {}
         is_first_round = (self.round_num == 1)
         saved_recommendations_path = None
@@ -1077,34 +1077,34 @@ class BatchInteractionSimulator2:
         
         if is_first_round and self.output_dir:
             saved_recommendations_path = os.path.join(self.output_dir, 'round_1_recommendations.json')
-            print(f"\n[检查保存的推荐列表] 检查路径: {saved_recommendations_path}")
-            print(f"  输出目录: {self.output_dir}")
-            print(f"  文件是否存在: {os.path.exists(saved_recommendations_path)}")
+            print(f"\n[Check your saved recommendations list] Check path: {saved_recommendations_path}")
+            print(f"  Output directory: {self.output_dir}")
+            print(f"  Does the file exist?: {os.path.exists(saved_recommendations_path)}")
             if os.path.exists(saved_recommendations_path):
                 file_size = os.path.getsize(saved_recommendations_path)
-                print(f"  文件大小: {file_size:,} bytes")
-                print(f"\n[加载保存的推荐列表] 发现已保存的第一轮推荐列表: {saved_recommendations_path}")
+                print(f"  file size: {file_size:,} bytes")
+                print(f"\n[Load a saved recommendation list] Discover your saved list of first round recommendations: {saved_recommendations_path}")
                 try:
                     with open(saved_recommendations_path, 'r', encoding='utf-8') as f:
                         saved_data = json.load(f)
-                    # 转换格式：从JSON格式转换为推荐列表格式
-                    # saved_data格式: {user_id: [[item_id, score], ...]}
-                    # 创建用户ID映射：支持字符串和整数两种类型
+                    # Convert format：fromJSONConvert format to recommendation list format
+                    # saved_dataFormat: {user_id: [[item_id, score], ...]}
+                    # Create userIDmapping：Supports both string and integer types
                     all_user_ids_set = set(all_user_ids)
                     all_user_ids_str_set = {str(uid) for uid in all_user_ids}
                     
                     for uid_str, recs in saved_data.items():
-                        # 尝试多种方式匹配用户ID
+                        # Try multiple ways to match usersID
                         uid_matched = None
                         
-                        # 方法1: 直接匹配字符串
+                        # method1: Match string directly
                         if uid_str in all_user_ids_str_set:
-                            # 找到对应的整数ID
+                            # Find the corresponding integerID
                             for uid in all_user_ids:
                                 if str(uid) == uid_str:
                                     uid_matched = uid
                                     break
-                        # 方法2: 转换为整数后匹配
+                        # method2: Match after converting to integer
                         elif uid_str.isdigit():
                             uid_int = int(uid_str)
                             if uid_int in all_user_ids_set:
@@ -1113,7 +1113,7 @@ class BatchInteractionSimulator2:
                         if uid_matched is not None:
                             user_recommendation_queues[uid_matched] = recs
                     
-                    # 对加载的推荐列表应用与 parallel 对齐的后处理逻辑
+                    # Apply to the loaded recommendation list with parallel Aligned post-processing logic
                     for uid in list(user_recommendation_queues.keys()):
                         raw_recs = user_recommendation_queues.get(uid, [])
                         user_agent = self.user_agent_map.get(uid)
@@ -1127,22 +1127,22 @@ class BatchInteractionSimulator2:
                         user_recommendation_queues[uid] = processed
                     
                     loaded_count = len(user_recommendation_queues)
-                    print(f"  ✓ 成功加载 {loaded_count:,} 个用户的推荐列表")
+                    print(f"  ✓ successfully loaded {loaded_count:,} Recommended list of users")
                     if loaded_count == 0 and len(saved_data) > 0:
-                        # 调试信息：显示为什么没有匹配上
-                        print(f"  调试: 保存的文件中有 {len(saved_data)} 个用户")
-                        print(f"  调试: 当前需要 {len(all_user_ids)} 个用户")
+                        # debugging information：Show why there is no match
+                        print(f"  debug: The saved files include {len(saved_data)} users")
+                        print(f"  debug: current need {len(all_user_ids)} users")
                         sample_saved = list(saved_data.keys())[:3]
                         sample_current = [str(uid) for uid in list(all_user_ids)[:3]]
-                        print(f"  调试: 保存文件中的用户ID示例（前3个）: {sample_saved}")
-                        print(f"  调试: 当前用户ID示例（前3个）: {sample_current}")
-                        print(f"  调试: 保存文件中的用户ID类型: {type(sample_saved[0]) if sample_saved else 'N/A'}")
-                        print(f"  调试: 当前用户ID类型: {type(all_user_ids[0]) if all_user_ids else 'N/A'}")
+                        print(f"  debug: Save users in fileIDExample（forward3indivual）: {sample_saved}")
+                        print(f"  debug: current userIDExample（forward3indivual）: {sample_current}")
+                        print(f"  debug: Save users in fileIDtype: {type(sample_saved[0]) if sample_saved else 'N/A'}")
+                        print(f"  debug: current userIDtype: {type(all_user_ids[0]) if all_user_ids else 'N/A'}")
                     if loaded_count < len(all_user_ids):
-                        print(f"  警告: 只加载了 {loaded_count}/{len(all_user_ids)} 个用户的推荐列表")
-                        # 为缺失的用户生成推荐列表
+                        print(f"  warn: Only loaded {loaded_count}/{len(all_user_ids)} Recommended list of users")
+                        # Generate recommendation list for missing users
                         missing_users = [uid for uid in all_user_ids if uid not in user_recommendation_queues]
-                        print(f"  为 {len(missing_users)} 个缺失的用户生成推荐列表...")
+                        print(f"  for {len(missing_users)} missing user-generated recommendation lists...")
                         if hasattr(self.recommender, 'recommend_batch'):
                             exclude_rated_dict = {uid: False for uid in missing_users}
                             user_ratings_dict = {uid: None for uid in missing_users}
@@ -1153,7 +1153,7 @@ class BatchInteractionSimulator2:
                                 user_ratings_dict=user_ratings_dict,
                                 user_batch_size=100
                             )
-                            # 【步骤1】先对所有用户进行分类
+                            # 【step1】First classify all users
                             missing_users_under_51 = []
                             missing_users_51_plus = []
                             
@@ -1170,11 +1170,11 @@ class BatchInteractionSimulator2:
                                 else:
                                     missing_users_51_plus.append(uid)
                             
-                            # 【步骤2】对51岁以下的用户：以batch0重排串行后处理（增加进度条显示）
+                            # 【step2】right51Users under the age of：bybatch0Reorder serial post-processing（Add progress bar display）
                             if missing_users_under_51:
                                 try:
                                     from tqdm import tqdm
-                                    user_iterator = tqdm(missing_users_under_51, desc="后处理(51岁以下-batch0)", unit="用户", leave=False)
+                                    user_iterator = tqdm(missing_users_under_51, desc="Post-processing(51under the age of-batch0)", unit="user", leave=False)
                                 except ImportError:
                                     user_iterator = missing_users_under_51
                                 
@@ -1189,7 +1189,7 @@ class BatchInteractionSimulator2:
                                         user_recommendation_queues[uid] = []
                                         continue
                                     
-                                    # 只执行batch0重排
+                                    # Execute onlybatch0rearrange
                                     processed = self._postprocess_recommendations_batch0_only(
                                         uid=uid,
                                         raw_recommendations=raw_recs,
@@ -1200,11 +1200,11 @@ class BatchInteractionSimulator2:
                                     )
                                     user_recommendation_queues[uid] = processed
                             
-                            # 【步骤3】对51岁以上的用户：以batch0+batch2重排串行后处理（增加进度条显示）
+                            # 【step3】right51Users over the age of：bybatch0+batch2Reorder serial post-processing（Add progress bar display）
                             if missing_users_51_plus:
                                 try:
                                     from tqdm import tqdm
-                                    user_iterator = tqdm(missing_users_51_plus, desc="后处理(51岁以上-batch0+batch2)", unit="用户", leave=False)
+                                    user_iterator = tqdm(missing_users_51_plus, desc="Post-processing(51years and above-batch0+batch2)", unit="user", leave=False)
                                 except ImportError:
                                     user_iterator = missing_users_51_plus
                                 
@@ -1219,7 +1219,7 @@ class BatchInteractionSimulator2:
                                         user_recommendation_queues[uid] = []
                                         continue
                                     
-                                    # 执行batch0 + batch2特异性重排
+                                    # implementbatch0 + batch2specific rearrangement
                                     processed = self._postprocess_recommendations(
                                         uid=uid,
                                         raw_recommendations=raw_recs,
@@ -1250,18 +1250,18 @@ class BatchInteractionSimulator2:
                     else:
                         loaded_from_cache = True
                 except Exception as e:
-                    print(f"  警告: 加载保存的推荐列表失败: {e}")
-                    print(f"  将重新生成推荐列表...")
+                    print(f"  warn: Loading saved recommendation list failed: {e}")
+                    print(f"  The recommendation list will be regenerated...")
                     user_recommendation_queues = {}
         
-        # 如果没有加载到推荐列表，则生成新的推荐列表
+        # If it is not loaded into the recommended list，Then generate a new recommendation list
         if not user_recommendation_queues:
-            print(f"\n[本轮推荐] 为 {len(all_user_ids):,} 个用户生成初始推荐列表（每个用户 {pre_generate_size} 个候选物品）...")
+            print(f"\n[Recommended this round] for {len(all_user_ids):,} Generate initial recommendation list for each user（per user {pre_generate_size} candidate items）...")
             rec_gen_start = time.time()
             
             if hasattr(self.recommender, 'recommend_batch'):
-                # 本轮内部不根据"本轮新看的内容"动态更新 DIN 历史，故这里不传入本轮交互记录，
-                # 只基于调用前的历史（训练数据 + 之前外层轮次的增量训练）来生成推荐。
+                # There is no internal basis for this round"New content to watch this round"Dynamic updates DIN history，Therefore, this round of interaction records are not passed here.，
+                # Based only on the history before the call（training data + Incremental training for previous outer rounds）to generate recommendations。
                 exclude_rated_dict = {uid: False for uid in all_user_ids}
                 user_ratings_dict = {uid: None for uid in all_user_ids}
                 
@@ -1270,10 +1270,10 @@ class BatchInteractionSimulator2:
                     n_recommendations=pre_generate_size,
                     exclude_rated_dict=exclude_rated_dict,
                     user_ratings_dict=user_ratings_dict,
-                    user_batch_size=100  # 每次同时处理100个用户
+                    user_batch_size=100  # Process each time100users
                 )
                 
-                # 【步骤1】先对所有用户进行分类
+                # 【step1】First classify all users
                 users_under_51 = []
                 users_51_plus = []
                 
@@ -1290,13 +1290,13 @@ class BatchInteractionSimulator2:
                     else:
                         users_51_plus.append(uid)
                 
-                print(f"  [用户分类] 51岁以下: {len(users_under_51)} 个用户, 51岁以上: {len(users_51_plus)} 个用户")
+                print(f"  [User classification] 51under the age of: {len(users_under_51)} users, 51years and above: {len(users_51_plus)} users")
                 
-                # 【步骤2】对51岁以下的用户：以batch0重排串行后处理（增加进度条显示）
+                # 【step2】right51Users under the age of：bybatch0Reorder serial post-processing（Add progress bar display）
                 if users_under_51:
                     try:
                         from tqdm import tqdm
-                        user_iterator = tqdm(users_under_51, desc="后处理(51岁以下-batch0)", unit="用户", leave=False)
+                        user_iterator = tqdm(users_under_51, desc="Post-processing(51under the age of-batch0)", unit="user", leave=False)
                     except ImportError:
                         user_iterator = users_under_51
                     
@@ -1311,7 +1311,7 @@ class BatchInteractionSimulator2:
                             user_recommendation_queues[uid] = []
                             continue
                         
-                        # 只执行batch0重排
+                        # Execute onlybatch0rearrange
                         processed = self._postprocess_recommendations_batch0_only(
                             uid=uid,
                             raw_recommendations=raw_recs,
@@ -1322,11 +1322,11 @@ class BatchInteractionSimulator2:
                         )
                         user_recommendation_queues[uid] = processed
                 
-                # 【步骤3】对51岁以上的用户：以batch0+batch2重排串行后处理（增加进度条显示）
+                # 【step3】right51Users over the age of：bybatch0+batch2Reorder serial post-processing（Add progress bar display）
                 if users_51_plus:
                     try:
                         from tqdm import tqdm
-                        user_iterator = tqdm(users_51_plus, desc="后处理(51岁以上-batch0+batch2)", unit="用户", leave=False)
+                        user_iterator = tqdm(users_51_plus, desc="Post-processing(51years and above-batch0+batch2)", unit="user", leave=False)
                     except ImportError:
                         user_iterator = users_51_plus
                     
@@ -1341,7 +1341,7 @@ class BatchInteractionSimulator2:
                             user_recommendation_queues[uid] = []
                             continue
                         
-                        # 执行batch0 + batch2特异性重排
+                        # implementbatch0 + batch2specific rearrangement
                         processed = self._postprocess_recommendations(
                             uid=uid,
                             raw_recommendations=raw_recs,
@@ -1352,10 +1352,10 @@ class BatchInteractionSimulator2:
                         )
                         user_recommendation_queues[uid] = processed
             else:
-                print("  警告: 推荐器不支持批量推荐，使用逐个生成（性能较差）")
+                print("  warn: The recommender does not support batch recommendation，Generate one by one using（Poor performance）")
                 try:
                     from tqdm import tqdm
-                    user_iterator = tqdm(all_user_ids, desc="生成推荐", unit="用户")
+                    user_iterator = tqdm(all_user_ids, desc="Generate recommendations", unit="user")
                 except ImportError:
                     user_iterator = all_user_ids
                 
@@ -1379,62 +1379,62 @@ class BatchInteractionSimulator2:
             
             rec_gen_time = time.time() - rec_gen_start
             total_recs = sum(len(q) for q in user_recommendation_queues.values())
-            print(f"  ✓ 推荐列表生成完成 (耗时: {rec_gen_time:.1f}秒, {rec_gen_time/60:.2f}分钟)")
-            print(f"  ✓ 共生成 {total_recs:,} 条推荐记录，平均每用户 {total_recs/len(all_user_ids):.1f} 条")
+            print(f"  ✓ Recommendation list generation completed (time consuming: {rec_gen_time:.1f}Second, {rec_gen_time/60:.2f}minute)")
+            print(f"  ✓ symbiosis {total_recs:,} Recommended records，average per user {total_recs/len(all_user_ids):.1f} strip")
             
-            # 如果是第一轮，保存推荐列表
+            # If it is the first round，Save recommendation list
             if is_first_round and self.output_dir:
                 try:
                     os.makedirs(self.output_dir, exist_ok=True)
                     save_path = os.path.join(self.output_dir, 'round_1_recommendations.json')
-                    # 转换格式：将推荐列表转换为JSON可序列化格式
-                    # 推荐列表格式: {user_id: [[item_id, score], ...]}
+                    # Convert format：Convert recommendation list toJSONSerializable format
+                    # Recommended list format: {user_id: [[item_id, score], ...]}
                     save_data = {str(uid): recs for uid, recs in user_recommendation_queues.items()}
                     with open(save_path, 'w', encoding='utf-8') as f:
                         json.dump(save_data, f, ensure_ascii=False, indent=2)
-                    print(f"  ✓ 第一轮推荐列表已保存到: {save_path}")
+                    print(f"  ✓ The first round recommendation list has been saved to: {save_path}")
                 except Exception as e:
-                    print(f"  警告: 保存第一轮推荐列表失败: {e}")
+                    print(f"  warn: Failed to save first round recommendation list: {e}")
         else:
             if loaded_from_cache:
                 total_recs = sum(len(q) for q in user_recommendation_queues.values())
-                print(f"  ✓ 共使用 {total_recs:,} 条推荐记录，平均每用户 {total_recs/len(all_user_ids):.1f} 条")
+                print(f"  ✓ shared use {total_recs:,} Recommended records，average per user {total_recs/len(all_user_ids):.1f} strip")
         
-        # 本轮的交互记录与历史更新缓冲
+        # This round’s interaction record and historical update buffer
         pending_history_updates = []
         per_user_category_watch_time = {uid: defaultdict(float) for uid in all_user_ids}
         
-        # 对每个用户，按推荐列表顺序依次决策，直到看满 target_watch_time 或列表耗尽
+        # for each user，Make decisions in order of recommendation list，until full target_watch_time or the list is exhausted
         decision_start_time = time.time()
-        print(f"\n[本轮决策] 开始处理用户决策（目标观看时长: {self.target_watch_time} 分钟/用户）...")
+        print(f"\n[Decision making in this round] Start processing user decisions（Target watch time: {self.target_watch_time} minute/user）...")
         
-        # 跟踪失败的用户（所有轮次都使用）
+        # Track failed users（Used in all rounds）
         is_first_round = (self.round_num == 1)
-        failed_user_count = 0  # 失败用户计数器（当前轮次新增的失败用户数）
-        # 第一轮时重置失败用户列表，后续轮次继续使用已有的失败用户列表
+        failed_user_count = 0  # Failed user counter（The number of new failed users in the current round）
+        # Reset failed user list in first round，Subsequent rounds continue to use the existing list of failed users.
         if is_first_round:
-            self.failed_users = set()  # 重置失败用户列表
+            self.failed_users = set()  # Reset failed user list
         
-        # 第一轮：处理所有用户的初始推荐列表
+        # first round：Process the initial recommendation list for all users
         iteration = 0
-        max_additional_iterations = 2  # 最多追加2次推荐（防卡死机制）
+        max_additional_iterations = 2  # Maximum append2Recommended（Anti-jamming mechanism）
         while True:
             iteration += 1
             users_need_more = []
             
-            # 处理所有用户的决策
+            # Handle all user decisions
             for idx, uid in enumerate(all_user_ids):
-                # 如果该用户已经失败（所有轮次都跳过失败用户），跳过
+                # If the user has failed（Skip failed users in all rounds），jump over
                 if uid in self.failed_users:
                     continue
                 
                 user_agent = self.user_agent_map[uid]
                 
-                # 如果用户已完成，跳过
+                # If the user has completed，jump over
                 if user_agent.total_watched_time >= self.target_watch_time:
                     continue
                 
-                # 获取该用户的推荐队列（直接使用，不拷贝）
+                # Get the user's recommendation queue（Use directly，Don't copy）
                 if uid not in user_recommendation_queues:
                     user_recommendation_queues[uid] = []
                 
@@ -1443,46 +1443,46 @@ class BatchInteractionSimulator2:
                 if len(queue) == 0:
                     continue
                 
-                duration_seconds = 300.0  # 每个视频默认 5 分钟
+                duration_seconds = 300.0  # Default for each video 5 minute
                 duration_minutes = duration_seconds / 60.0
                 
-                # 处理当前队列中的物品，直到队列耗尽或达到目标时长
+                # Process items currently in the queue，Until the queue is exhausted or the target duration is reached
                 user_failed = False
                 while user_agent.total_watched_time < self.target_watch_time and queue and not user_failed:
-                    # 从当前队列中取出一个物品
+                    # Remove an item from the current queue
                     item_id, predicted_score = queue.pop(0)
                     
-                    # 避免同一轮内重复处理同一物品
+                    # Avoid handling the same item twice in the same round
                     if item_id in user_processed_items[uid]:
                         continue
                     
                     category_id = self.item_to_category.get(item_id, 6)
                     
-                    # 更新最近推荐的物品类别（用于下一批推荐的约束）
+                    # Update recently recommended item categories（Constraints for the next batch of recommendations）
                     user_recent_categories[uid].append(category_id)
                     if len(user_recent_categories[uid]) > 5:
                         user_recent_categories[uid].pop(0)
                     
-                    # 使用规则式决策 + 观看时长，但不在本轮内更新 mem0
-                    # 所有轮次都捕获错误，跳过失败的用户
+                    # Use rule-based decision-making + Watch time，But not updated in this round mem0
+                    # Errors are caught in all rounds，Skip failed users
                     try:
                         watch, watch_time_minutes = user_agent.decide_watch(
                             item_id=item_id,
                             item_category=category_id,
                             predicted_score=predicted_score,
                             item_duration=duration_minutes,
-                            update_memory=False  # 关键：本轮内部不更新 mem0
+                            update_memory=False  # key：No internal updates in this round mem0
                         )
                     except Exception as e:
-                        # 所有轮次：如果用户决策代码出错，跳过该用户
-                        if uid not in self.failed_users:  # 避免重复计数
+                        # All rounds：If the user decision code goes wrong，Skip this user
+                        if uid not in self.failed_users:  # avoid double counting
                             self.failed_users.add(uid)
                             failed_user_count += 1
                         user_failed = True
-                        print(f"用户 {uid} 编译未通过，跳过（第 {failed_user_count} 个）")
+                        print(f"user {uid} Compilation failed，jump over（No. {failed_user_count} indivual）")
                         break
                     
-                    # 记录交互
+                    # Record interaction
                     record = {
                         'round': self.round_num,
                         'user_id': uid,
@@ -1490,7 +1490,7 @@ class BatchInteractionSimulator2:
                         'item_category': category_id,
                         'predicted_score': predicted_score,
                         'watched': watch,
-                        'watch_time': watch_time_minutes * 60.0,  # 转换为秒
+                        'watch_time': watch_time_minutes * 60.0,  # Convert to seconds
                         'cumulative_watch_time': user_agent.total_watched_time,
                         'timestamp': time.time()
                     }
@@ -1498,7 +1498,7 @@ class BatchInteractionSimulator2:
                     user_processed_items[uid].add(item_id)
                     
                     if watch:
-                        # 标记为待更新历史（整轮结束后统一更新）
+                        # Mark history for update（Will be updated after the round is over）
                         pending_history_updates.append({
                             'userId': str(uid),
                             'movieId': item_id,
@@ -1506,38 +1506,38 @@ class BatchInteractionSimulator2:
                             'Timestamp': int(record['timestamp'])
                         })
                         
-                        # 更新类别观看时长
+                        # Update category watch time
                         per_user_category_watch_time[uid][category_id] += watch_time_minutes
                 
-                # 如果用户失败，跳过后续处理
+                # if user fails，Skip subsequent processing
                 if user_failed:
                     continue
                 
-                # 如果队列耗尽但还没达到目标时长，标记为需要更多推荐
+                # If the queue is exhausted but the target duration has not been reached，Mark as needing more recommendations
                 if user_agent.total_watched_time < self.target_watch_time:
                     users_need_more.append(uid)
             
-            # 如果所有用户都已完成，退出循环
+            # If all users have completed，exit loop
             if not users_need_more:
                 break
             
-            # 防卡死机制：如果已经追加了2次（iteration > max_additional_iterations），不再追加推荐
-            # iteration = 1: 初始推荐处理
-            # iteration = 2: 第一次追加
-            # iteration = 3: 第二次追加
-            # iteration = 4: 应该停止（不再追加）
+            # Anti-jamming mechanism：If it has been added2Second-rate（iteration > max_additional_iterations），No more recommendations
+            # iteration = 1: Initial recommendation processing
+            # iteration = 2: First addition
+            # iteration = 3: Second addition
+            # iteration = 4: should stop（No more appending）
             if iteration > max_additional_iterations:
-                print(f"\n[防卡死机制] 已达到最大追加次数（{max_additional_iterations}次追加），停止为未满{self.target_watch_time}分钟的用户追加推荐")
-                print(f"  未满{self.target_watch_time}分钟的用户将按已观看时长计算")
+                print(f"\n[Anti-jamming mechanism] The maximum number of appends has been reached（{max_additional_iterations}times appended），stop for less than full{self.target_watch_time}Minutes of users adding recommendations")
+                print(f"  Not full{self.target_watch_time}Minutes of users will be calculated based on how long they have watched")
                 break
             
-            # 批量为所有需要更多推荐的用户生成新的推荐列表
-            # iteration = 1 时是初始推荐处理后的第一次追加，iteration = 2 时是第二次追加
-            print(f"\n[批量追加推荐] 第{iteration}次追加，为 {len(users_need_more):,} 个用户生成新的推荐列表...")
+            # Batch generate new recommendation lists for all users who need more recommendations
+            # iteration = 1 is the first addition after the initial recommendation processing，iteration = 2 is the second addition
+            print(f"\n[Add recommendations in batches] No.{iteration}times appended，for {len(users_need_more):,} Generate a new recommendation list for each user...")
             rec_gen_start = time.time()
             
             if hasattr(self.recommender, 'recommend_batch'):
-                # 批量生成推荐（真正批量处理多个用户）
+                # Generate recommendations in batches（True batch processing of multiple users）
                 exclude_rated_dict = {uid: True for uid in users_need_more}
                 user_ratings_dict = {}
                 for uid in users_need_more:
@@ -1553,10 +1553,10 @@ class BatchInteractionSimulator2:
                     n_recommendations=pre_generate_size,
                     exclude_rated_dict=exclude_rated_dict,
                     user_ratings_dict=user_ratings_dict,
-                    user_batch_size=100  # 每次同时处理100个用户
+                    user_batch_size=100  # Process each time100users
                 )
                 
-                # 【步骤1】先对所有用户进行分类
+                # 【step1】First classify all users
                 users_need_more_under_51 = []
                 users_need_more_51_plus = []
                 
@@ -1573,12 +1573,12 @@ class BatchInteractionSimulator2:
                     else:
                         users_need_more_51_plus.append(uid)
                 
-                # 【步骤2】对51岁以下的用户：以batch0重排串行后处理（增加进度条显示）
+                # 【step2】right51Users under the age of：bybatch0Reorder serial post-processing（Add progress bar display）
                 total_new_recs = 0
                 if users_need_more_under_51:
                     try:
                         from tqdm import tqdm
-                        user_iterator = tqdm(users_need_more_under_51, desc="追加后处理(51岁以下-batch0)", unit="用户", leave=False)
+                        user_iterator = tqdm(users_need_more_under_51, desc="Additional post-processing(51under the age of-batch0)", unit="user", leave=False)
                     except ImportError:
                         user_iterator = users_need_more_under_51
                     
@@ -1591,7 +1591,7 @@ class BatchInteractionSimulator2:
                         if user_agent is None:
                             continue
                         
-                        # 只执行batch0重排
+                        # Execute onlybatch0rearrange
                         new_recs = self._postprocess_recommendations_batch0_only(
                             uid=uid,
                             raw_recommendations=raw_recs,
@@ -1608,11 +1608,11 @@ class BatchInteractionSimulator2:
                             else:
                                 user_recommendation_queues[uid] = new_recs
                 
-                # 【步骤3】对51岁以上的用户：以batch0+batch2重排串行后处理（增加进度条显示）
+                # 【step3】right51Users over the age of：bybatch0+batch2Reorder serial post-processing（Add progress bar display）
                 if users_need_more_51_plus:
                     try:
                         from tqdm import tqdm
-                        user_iterator = tqdm(users_need_more_51_plus, desc="追加后处理(51岁以上-batch0+batch2)", unit="用户", leave=False)
+                        user_iterator = tqdm(users_need_more_51_plus, desc="Additional post-processing(51years and above-batch0+batch2)", unit="user", leave=False)
                     except ImportError:
                         user_iterator = users_need_more_51_plus
                     
@@ -1625,7 +1625,7 @@ class BatchInteractionSimulator2:
                         if user_agent is None:
                             continue
                         
-                        # 执行batch0 + batch2特异性重排
+                        # implementbatch0 + batch2specific rearrangement
                         new_recs = self._postprocess_recommendations(
                             uid=uid,
                             raw_recommendations=raw_recs,
@@ -1642,10 +1642,10 @@ class BatchInteractionSimulator2:
                             else:
                                 user_recommendation_queues[uid] = new_recs
             else:
-                # 回退到逐个用户推荐
+                # Fallback to user-by-user recommendations
                 try:
                     from tqdm import tqdm
-                    user_iterator = tqdm(users_need_more, desc="追加推荐", unit="用户")
+                    user_iterator = tqdm(users_need_more, desc="Additional recommendations", unit="user")
                 except ImportError:
                     user_iterator = users_need_more
                 
@@ -1675,88 +1675,88 @@ class BatchInteractionSimulator2:
             
             rec_gen_time = time.time() - rec_gen_start
             if hasattr(self.recommender, 'recommend_batch'):
-                print(f"  ✓ 批量追加推荐完成 (耗时: {rec_gen_time:.1f}秒, {rec_gen_time/60:.2f}分钟)")
-                print(f"  ✓ 共追加 {total_new_recs:,} 条推荐记录")
+                print(f"  ✓ Batch additional recommendations completed (time consuming: {rec_gen_time:.1f}Second, {rec_gen_time/60:.2f}minute)")
+                print(f"  ✓ Total added {total_new_recs:,} Recommended records")
             else:
-                print(f"  ✓ 追加推荐完成 (耗时: {rec_gen_time:.1f}秒, {rec_gen_time/60:.2f}分钟)")
+                print(f"  ✓ Additional recommendation completed (time consuming: {rec_gen_time:.1f}Second, {rec_gen_time/60:.2f}minute)")
             
-            # 如果追加后仍然没有新推荐，退出循环
+            # If there are still no new recommendations after adding，exit loop
             if all(not user_recommendation_queues.get(uid, []) for uid in users_need_more):
                 break
         
-        # 简要进度
+        # Brief progress
         decision_time = time.time() - decision_start_time
         completed_users = sum(1 for uid in all_user_ids 
                               if self.user_agent_map[uid].total_watched_time >= self.target_watch_time)
-        print(f"\n[决策完成] 已处理 {completed_users}/{len(all_user_ids)} 个用户 | 总耗时: {decision_time:.1f}秒 ({decision_time/60:.1f}分钟)")
+        print(f"\n[Decision completed] Processed {completed_users}/{len(all_user_ids)} users | Total time spent: {decision_time:.1f}Second ({decision_time/60:.1f}minute)")
         
-        # 本轮结束后，一次性更新 DIN 的 user_history
+        # After the end of this round，one-time update DIN of user_history
         if pending_history_updates:
             try:
                 history_df = pd.DataFrame(pending_history_updates)
                 self.recommender.update_user_history(history_df)
-                print(f"\n[历史更新] 已将本轮 {len(history_df)} 条正反馈写入 DIN 用户历史（一次性更新）")
+                print(f"\n[Historical updates] This round has been {len(history_df)} Write positive feedback DIN User history（one-time update）")
             except Exception as e:
-                print(f"\n[历史更新警告] 更新 DIN 用户历史失败: {e}")
+                print(f"\n[Historical update warning] renew DIN User history failed: {e}")
         
-        # 本轮结束后，一次性更新每个用户在 mem0 中的类别累计观看时长
+        # After the end of this round，Update each user at once mem0 Cumulative watch time for categories in
         for uid in all_user_ids:
             user_agent = self.user_agent_map[uid]
             category_watch = per_user_category_watch_time[uid]
             if not category_watch:
                 continue
             for cat_id, watch_minutes in category_watch.items():
-                # 这里将“本轮在该类别新增的观看时长”一次性写入 mem0
+                # Here will be“New watch time in this category this round”write once mem0
                 try:
                     user_agent._update_category_memory(cat_id, watch_minutes)
                 except Exception:
-                    # 不因 mem0 失败影响整体流程
+                    # mem0 failures must not break the simulation loop
                     continue
         
         total_time = time.time() - start_time
-        print(f"\n[批量模拟完成]")
-        print(f"  总交互数: {len(all_records)}")
-        print(f"  本轮总耗时: {total_time:.1f}秒 ({total_time / 60:.1f}分钟)")
+        print(f"\n[Batch simulation completed]")
+        print(f"  Total interactions: {len(all_records)}")
+        print(f"  Total time spent in this round: {total_time:.1f}Second ({total_time / 60:.1f}minute)")
         
         self.interaction_records = all_records
         return all_records
     
     def simulate_all_users(self, **kwargs) -> List[Dict]:
         """
-        兼容接口：simulate_all_users_batch的别名
+        Compatible interface：simulate_all_users_batchalias
         """
         return self.simulate_all_users_batch(**kwargs)
     
     def save_interactions(self, output_path: str):
         """
-        保存交互记录到CSV文件
+        Save interaction records toCSVdocument
         
         Args:
-            output_path: 输出文件路径
+            output_path: Output file path
         """
         if len(self.interaction_records) == 0:
-            print("警告: 没有交互记录可保存")
+            print("warn: No interaction record to save")
             return
         
         df = pd.DataFrame(self.interaction_records)
         df.to_csv(output_path, index=False, encoding='utf-8-sig')
-        print(f"交互记录已保存到: {output_path}")
+        print(f"Interaction record saved to: {output_path}")
     
     def get_interaction_summary(self) -> Dict:
         """
-        获取交互摘要统计
+        Get interaction summary statistics
         
         Returns:
-            摘要统计字典
+            Summary Statistics Dictionary
         """
         if len(self.interaction_records) == 0:
             return {}
         
         df = pd.DataFrame(self.interaction_records)
         
-        # 转换为Python原生类型（避免JSON序列化错误）
+        # Convert toPythonprimitive type（avoidJSONserialization error）
         def convert_to_python_type(val):
-            """将numpy/pandas类型转换为Python原生类型"""
+            """Willnumpy/pandasType conversion toPythonprimitive type"""
             if pd.isna(val):
                 return None
             if isinstance(val, (np.integer, np.int64, np.int32)):
@@ -1767,8 +1767,8 @@ class BatchInteractionSimulator2:
                 return bool(val)
             return val
         
-        # 注意: 交互记录中的 watch_time 字段单位是"秒"
-        # 为了便于理解，这里的统计结果统一转换为"分钟"
+        # Notice: in the interaction record watch_time The field unit is"Second"
+        # for ease of understanding，The statistical results here are uniformly converted to"minute"
         total_watch_time_seconds = float(df['watch_time'].sum())
         avg_watch_time_per_item_seconds = (
             float(df[df['watched']]['watch_time'].mean())
@@ -1779,7 +1779,7 @@ class BatchInteractionSimulator2:
             'total_interactions': int(len(df)),
             'total_watched': int(df['watched'].sum()),
             'watch_rate': float(df['watched'].mean()),
-            # 转换为分钟
+            # Convert to minutes
             'total_watch_time': total_watch_time_seconds / 60.0,
             'avg_watch_time_per_item': avg_watch_time_per_item_seconds / 60.0,
             'num_users': int(df['user_id'].nunique()),
@@ -1787,14 +1787,14 @@ class BatchInteractionSimulator2:
             'avg_interactions_per_user': float(len(df) / df['user_id'].nunique()) if df['user_id'].nunique() > 0 else 0.0
         }
         
-        # 按用户统计
+        # Statistics by user
         user_stats = df.groupby('user_id').agg({
             'watched': ['sum', 'count'],
             'watch_time': 'sum'
         }).reset_index()
         user_stats.columns = ['user_id', 'watched_count', 'total_interactions', 'total_watch_time']
         
-        # 转换用户统计数据中的类型
+        # Convert types in user statistics
         user_stats_dict = user_stats.to_dict('records')
         for stat in user_stats_dict:
             for key, val in stat.items():

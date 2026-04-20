@@ -1,5 +1,5 @@
 """
-并行交互模拟器：使用多进程并行处理用户交互
+Parallel interactive simulator：Using multiple processes to handle user interactions in parallel
 """
 
 import pandas as pd
@@ -16,31 +16,31 @@ import torch
 
 from agent.user_agent import UserAgent
 
-# 添加项目根目录到路径
+# Add project root directory to path
 current_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(os.path.dirname(current_dir))
 sys.path.insert(0, project_root)
 
 
-# 全局变量，用于在工作进程中共享
+# global variables，for sharing among worker processes
 _global_recommender_path = None
 _global_items_df_path = None
 
 def _simulate_user_worker(args):
     """
-    工作进程函数：模拟单个用户的交互（需要在模块级别定义，以便pickle）
+    Worker process function：Simulate a single user's interaction（Need to be defined at module level，so thatpickle）
     
     Args:
         args: (user_agent_data, recommender_path, items_df_path, 
                item_to_category, target_watch_time, n_recommendations_per_round)
     
     Returns:
-        user_records: 该用户的交互记录列表
+        user_records: List of interaction records for this user
     """
     (user_agent_data, recommender_path, items_df_path, 
      item_to_category, target_watch_time, n_recommendations_per_round) = args
     
-    # 重新导入（在子进程中）
+    # Reimport（in child process）
     import sys
     import os
     current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -52,12 +52,12 @@ def _simulate_user_worker(args):
     from algorithm.DIN import DINRecommender
     from recommendersys.config import DIN_CONFIG
     
-    # 重建用户Agent
+    # Rebuild userAgent
     user_agent = UserAgent(user_agent_data['persona'], 
                           random_seed=user_agent_data.get('random_seed'))
     
-    # 加载推荐系统（每个进程一个副本，避免共享问题）
-    # 注意：每个进程会加载模型到CPU（避免GPU内存冲突）
+    # Load recommendation system（One copy per process，Avoid sharing issues）
+    # Notice：Each process will load the model intoCPU（avoidGPUmemory conflict）
     recommender = DINRecommender(
         embedding_dim=DIN_CONFIG['embedding_dim'],
         hidden_units=DIN_CONFIG['hidden_units'],
@@ -65,16 +65,16 @@ def _simulate_user_worker(args):
         batch_size=DIN_CONFIG['batch_size'],
         n_epochs=DIN_CONFIG['n_epochs'],
         max_history_len=DIN_CONFIG['max_history_len'],
-        device=torch.device('cpu')  # 子进程使用CPU，避免GPU内存冲突
+        device=torch.device('cpu')  # Child process usesCPU，avoidGPUmemory conflict
     )
     recommender.load(recommender_path)
     
-    # 加载物品数据
+    # Load item data
     items_df = pd.read_csv(items_df_path, encoding='utf-8-sig')
     
-    # 辅助函数：从推荐系统获取用户历史已观看物品
+    # Helper function：Obtain user history viewed items from recommendation system
     def get_user_watched_items_from_history(user_id, recommender):
-        """从推荐系统的用户历史中获取所有已观看的物品ID"""
+        """Get all viewed items from user history of recommendation systemID"""
         watched_items = set()
         if (recommender.user_history is not None and 
             user_id in recommender.user_history and
@@ -86,9 +86,9 @@ def _simulate_user_worker(args):
                     watched_items.add(item_id)
         return watched_items
     
-    # 辅助函数：获取用户类别偏好
+    # Helper function：Get user category preferences
     def get_user_category_preferences(user_agent, item_to_category):
-        """获取用户的类别偏好分布（基于历史观看时长）"""
+        """Get the user's category preference distribution（Based on historical viewing time）"""
         category_watch_time = {}
         total_watch_time = 0.0
         
@@ -105,22 +105,22 @@ def _simulate_user_worker(args):
         
         return {cat: wt / total_watch_time for cat, wt in category_watch_time.items()}
     
-    # 辅助函数：识别核心偏好类别和探索类别
+    # Helper function：Identify core preference categories and exploration categories
     def identify_core_preference_categories(user_agent, item_to_category, n_core=3):
-        """识别用户的核心偏好类别和探索类别"""
+        """Identify users’ core preference categories and exploration categories"""
         category_preferences = get_user_category_preferences(user_agent, item_to_category)
         
         if len(category_preferences) == 0:
             return {}, {}
         
-        # 按偏好分数排序
+        # Sort by preference score
         sorted_categories = sorted(
             category_preferences.items(),
             key=lambda x: x[1],
             reverse=True
         )
         
-        # 核心偏好类别：Top N个，且占比累计超过50%的类别
+        # core preference categories：Top Nindivual，And the cumulative proportion exceeds50%category
         core_categories = {}
         cumulative_proportion = 0.0
         
@@ -131,7 +131,7 @@ def _simulate_user_worker(args):
             else:
                 break
         
-        # 探索类别：其他所有类别
+        # Explore categories：All other categories
         exploration_categories = {
             cat_id: prop 
             for cat_id, prop in sorted_categories 
@@ -140,15 +140,15 @@ def _simulate_user_worker(args):
         
         return core_categories, exploration_categories
     
-    # 辅助函数：限制推荐列表的类别多样性（改进版）
+    # Helper function：Limit the category diversity of your recommendation list（Improved version）
     def limit_recommendations_by_category_diversity(recommendations, user_agent, item_to_category,
                                                      core_ratio=0.50, exploration_ratio=0.30,
                                                      n_core_categories=3, min_items_per_category=3):
-        """根据类别多样性限制推荐列表，实现核心偏好+探索+随机的平衡策略"""
+        """Limit recommendation list based on category diversity，Implement core preferences+explore+random balancing strategy"""
         if len(recommendations) == 0:
             return []
         
-        # 按类别分组推荐
+        # Recommendations grouped by category
         recommendations_by_category = {}
         for item_id, score in recommendations:
             category = item_to_category.get(item_id, 1)
@@ -156,7 +156,7 @@ def _simulate_user_worker(args):
                 recommendations_by_category[category] = []
             recommendations_by_category[category].append((item_id, score))
         
-        # 获取用户的核心偏好类别和探索类别
+        # Get the user's core preference categories and exploration categories
         core_categories, exploration_categories = identify_core_preference_categories(
             user_agent, item_to_category, n_core=n_core_categories
         )
@@ -164,16 +164,16 @@ def _simulate_user_worker(args):
         total_items = len(recommendations)
         limited_recommendations = []
         
-        # 如果没有偏好历史（新用户），优先使用persona的类别分布（Round 1时）
+        # If there is no preference history（new user），priority usepersonaCategory distribution of（Round 1hour）
         if len(core_categories) == 0:
-            # 优先级1: 尝试从persona获取类别分布（Round 1时使用）
+            # priority1: try to start frompersonaGet category distribution（Round 1used when）
             if hasattr(user_agent, 'persona'):
                 persona = user_agent.persona
                 if 'content_preferences' in persona:
                     prefs = persona['content_preferences']
                     if isinstance(prefs, dict) and 'category_distribution' in prefs:
                         persona_dist = prefs['category_distribution']
-                        # 使用persona的Top类别作为核心类别
+                        # usepersonaofTopcategories as core categories
                         try:
                             sorted_persona = sorted(
                                 persona_dist.items(),
@@ -183,24 +183,24 @@ def _simulate_user_worker(args):
                             
                             if len(sorted_persona) > 0:
                                 core_categories = {int(cat): float(prop) for cat, prop in sorted_persona}
-                                # 归一化核心类别权重
+                                # Normalized core category weights
                                 total_core_weight = sum(core_categories.values())
                                 if total_core_weight > 0:
                                     core_categories = {cat: w / total_core_weight for cat, w in core_categories.items()}
                                 
-                                # 设置探索类别（其他所有类别）
+                                # Set exploration categories（All other categories）
                                 exploration_categories = {
                                     cat: 1.0 / len(recommendations_by_category) 
                                     for cat in recommendations_by_category.keys() 
                                     if cat not in core_categories
                                 }
                         except (ValueError, TypeError, KeyError) as e:
-                            # 如果persona数据格式有问题，继续使用DIN模型的Top类别
+                            # ifpersonaThere is a problem with the data format，continue to useDINmodelTopcategory
                             pass
             
-            # 优先级2: 如果persona不可用，使用推荐分数排序的Top类别（DIN模型预测）
+            # priority2: ifpersonaNot available，Sorted using recommendation scoreTopcategory（DINModel prediction）
             if len(core_categories) == 0:
-                # 按类别最高分排序，选择Top类别
+                # Sort by category highest score，chooseTopcategory
                 category_max_scores = {
                     cat: max(s[1] for s in items) 
                     for cat, items in recommendations_by_category.items()
@@ -218,32 +218,32 @@ def _simulate_user_worker(args):
                     if cat not in core_categories
                 }
         
-        # 应用单个类别最大占比限制（40%）
-        max_category_quota_ratio = 0.40  # 单个类别最多占40%
+        # Apply maximum proportion limit for a single category（40%）
+        max_category_quota_ratio = 0.40  # A single category accounts for the most40%
         max_category_quota = max(1, int(total_items * max_category_quota_ratio))
         
-        # 1. 核心偏好类别：分配50%的推荐量（但受单个类别40%限制）
+        # 1. core preference categories：distribute50%recommended amount（subject to a single category40%limit）
         n_core_items = int(total_items * core_ratio)
         if len(core_categories) > 0:
-            # 按偏好比例分配核心类别的推荐数
+            # Distribute the number of recommendations for core categories in proportion to preference
             total_core_preference = sum(core_categories.values())
             for category, preference in core_categories.items():
                 if category in recommendations_by_category:
                     category_items = int(n_core_items * preference / total_core_preference) if total_core_preference > 0 else 0
                     category_items = max(min_items_per_category, category_items)
-                    # 应用单个类别最大占比限制
+                    # Apply maximum proportion limit for a single category
                     category_items = min(category_items, max_category_quota)
                     
                     items = sorted(recommendations_by_category[category], key=lambda x: x[1], reverse=True)
                     limited_recommendations.extend(items[:category_items])
         
-        # 2. 探索类别：分配30%的推荐量（确保真正生效）
+        # 2. Explore categories：distribute30%recommended amount（Make sure it really takes effect）
         n_exploration_items = int(total_items * exploration_ratio)
-        # 确保探索类别数量足够，至少5个类别
-        n_exploration_categories = min(10, max(5, len(exploration_categories)))  # 至少5个，最多10个
+        # Make sure you have enough categories to explore，At least5categories
+        n_exploration_categories = min(10, max(5, len(exploration_categories)))  # At least5indivual，most10indivual
         
         if len(exploration_categories) > 0:
-            # 从探索类别中选择，优先选择推荐分数高的
+            # Choose from Explore Categories，Give priority to those with high recommendation scores
             sorted_exploration = sorted(
                 exploration_categories.items(),
                 key=lambda x: x[1],
@@ -251,32 +251,32 @@ def _simulate_user_worker(args):
             )[:n_exploration_categories]
             
             exploration_items_pool = []
-            # 确保每个探索类别都有物品
+            # Make sure there are items for each exploration category
             items_per_exploration_category = max(1, n_exploration_items // n_exploration_categories)
             
             for category, _ in sorted_exploration:
                 if category in recommendations_by_category:
                     items = sorted(recommendations_by_category[category], key=lambda x: x[1], reverse=True)
-                    # 每个探索类别至少取items_per_exploration_category个，最多取Top 10个
+                    # Each exploration category takes at leastitems_per_exploration_categoryindivual，Take the mostTop 10indivual
                     n_items_for_category = min(items_per_exploration_category, len(items), 10)
                     exploration_items_pool.extend(items[:n_items_for_category])
             
-            # 按分数排序，取Top N（确保达到exploration_ratio）
+            # Sort by score，PickTop N（ensure thatexploration_ratio）
             exploration_items_pool.sort(key=lambda x: x[1], reverse=True)
             limited_recommendations.extend(exploration_items_pool[:n_exploration_items])
         
-        # 3. 如果还有剩余位置，从所有类别中补充（优先分数高的，但受40%限制）
+        # 3. If there are still places left，Replenish from all categories（High priority scores，But accept40%limit）
         remaining_slots = total_items - len(limited_recommendations)
         if remaining_slots > 0:
             added_items = {item_id for item_id, _ in limited_recommendations}
             
-            # 统计当前各类别已添加的物品数
+            # Count the number of items currently added in each category
             category_counts = {}
             for item_id, _ in limited_recommendations:
                 cat = item_to_category.get(item_id, 1)
                 category_counts[cat] = category_counts.get(cat, 0) + 1
             
-            # 从所有类别中选择，但确保不超过40%限制
+            # Choose from all categories，But make sure not to exceed40%limit
             all_remaining_items = []
             for category, items in recommendations_by_category.items():
                 current_count = category_counts.get(category, 0)
@@ -292,16 +292,16 @@ def _simulate_user_worker(args):
             all_remaining_items.sort(key=lambda x: x[1], reverse=True)
             limited_recommendations.extend(all_remaining_items[:remaining_slots])
         
-        # 最终检查：确保单个类别不超过40%
+        # final inspection：Ensure that a single category does not exceed40%
         final_category_counts = {}
         for item_id, _ in limited_recommendations:
             cat = item_to_category.get(item_id, 1)
             final_category_counts[cat] = final_category_counts.get(cat, 0) + 1
         
-        # 如果某个类别超过40%，需要重新分配
+        # If a category exceeds40%，Need to be reallocated
         for cat, count in final_category_counts.items():
             if count > max_category_quota:
-                # 移除超出限制的物品
+                # Remove items that exceed limits
                 items_to_remove = []
                 for i, (item_id, score) in enumerate(limited_recommendations):
                     if item_to_category.get(item_id, 1) == cat:
@@ -309,45 +309,45 @@ def _simulate_user_worker(args):
                         if len(items_to_remove) >= (count - max_category_quota):
                             break
                 
-                # 从后往前移除（保持高分物品）
+                # Remove from back to front（Keep high score items）
                 for i in reversed(items_to_remove):
                     limited_recommendations.pop(i)
         
-        # 按分数排序
+        # Sort by score
         limited_recommendations.sort(key=lambda x: x[1], reverse=True)
         return limited_recommendations
     
-    # 辅助函数：添加随机物品到推荐列表（增强版：确保覆盖所有类别）
+    # Helper function：Add random items to recommended list（Enhanced version：Make sure to cover all categories）
     def add_random_items_to_recommendations(recommendations, all_watched_items, item_to_category,
                                             recommender, ratio_random=0.2):
-        """在推荐列表中添加随机物品（90%偏好 + 10%随机），确保随机物品覆盖所有类别"""
+        """Add random items to recommended list（90%Preference + 10%random），Make sure random items cover all categories"""
         if len(recommendations) == 0:
             return []
         
         import random
         
-        # 计算随机物品数量
+        # Count the number of random items
         n_preference = len(recommendations)
         n_random = int(n_preference * ratio_random / (1 - ratio_random))
         
         if n_random == 0:
             return recommendations
         
-        # 统计当前推荐中各类别的物品数
+        # Count the number of items in each category currently recommended
         recommendation_item_ids = {item_id for item_id, _ in recommendations}
         current_categories = set()
         for item_id, _ in recommendations:
             cat = item_to_category.get(item_id, 1)
             current_categories.add(cat)
         
-        # 从所有物品中随机选择（排除已观看的和已在推荐列表中的）
+        # Choose randomly from all items（Exclude watched and recommended）
         all_item_ids = set(item_to_category.keys())
         available_items = all_item_ids - all_watched_items - recommendation_item_ids
         
         if len(available_items) == 0:
             return recommendations
         
-        # 按类别分组可用物品
+        # Available items grouped by category
         available_by_category = {}
         all_categories = set()
         for item_id in available_items:
@@ -357,12 +357,12 @@ def _simulate_user_worker(args):
                 available_by_category[cat] = []
             available_by_category[cat].append(item_id)
         
-        # 确保随机物品覆盖所有类别（优先选择当前推荐中没有的类别）
+        # Make sure random items cover all categories（Prioritize categories not currently included in recommendations）
         random_recommendations = []
-        categories_to_explore = list(all_categories - current_categories)  # 优先探索新类别
-        categories_to_explore.extend(list(current_categories))  # 然后补充已有类别
+        categories_to_explore = list(all_categories - current_categories)  # Prioritize exploring new categories
+        categories_to_explore.extend(list(current_categories))  # Then add existing categories
         
-        # 每个类别至少选择1个随机物品（如果可用）
+        # For each category select at least1random items（if available）
         items_per_category = max(1, n_random // len(categories_to_explore)) if len(categories_to_explore) > 0 else 0
         remaining_random_slots = n_random
         
@@ -378,7 +378,7 @@ def _simulate_user_worker(args):
                     recommendation_item_ids.add(item_id)
                 remaining_random_slots -= n_select
         
-        # 如果还有剩余位置，从所有可用物品中随机选择
+        # If there are still places left，Choose randomly from all available items
         if remaining_random_slots > 0:
             remaining_available = [item_id for items in available_by_category.values() for item_id in items]
             if len(remaining_available) > 0:
@@ -387,49 +387,49 @@ def _simulate_user_worker(args):
                 for item_id in additional_selected:
                     random_recommendations.append((item_id, random.uniform(0.3, 0.5)))
         
-        # 合并推荐列表并排序
+        # Merge and sort recommendation lists
         final_recommendations = recommendations + random_recommendations
         final_recommendations.sort(key=lambda x: x[1], reverse=True)
         
         return final_recommendations
     
-    # 辅助函数：确保连续5个推荐物品中避免同类内容重复出现
+    # Helper function：ensure continuity5Avoid duplication of similar content in recommended items
     def ensure_no_consecutive_same_category(recommendations, item_to_category, recent_categories, window_size=5):
         """
-        重排推荐列表，确保连续window_size个物品中避免同类内容重复出现
+        Rearrange recommended list，ensure continuitywindow_sizeAvoid duplication of similar content in items
         
         Args:
-            recommendations: 推荐列表，格式为 [(item_id, score), ...]
-            item_to_category: 物品ID到类别的映射
-            recent_categories: 用户最近推荐的物品类别列表（最近window_size个）
-            window_size: 窗口大小，默认5
+            recommendations: Recommended list，The format is [(item_id, score), ...]
+            item_to_category: thingIDMapping to categories
+            recent_categories: List of item categories recently recommended by users（recentwindow_sizeindivual）
+            window_size: window size，default5
         
         Returns:
-            重排后的推荐列表
+            Recommended list after rearrangement
         """
         if len(recommendations) == 0:
             return []
         
-        # 复制推荐列表，避免修改原列表
+        # Copy recommendation list，Avoid modifying the original list
         remaining_items = list(recommendations)
         reordered_recommendations = []
-        current_window_categories = list(recent_categories)  # 当前窗口的类别列表
+        current_window_categories = list(recent_categories)  # List of categories for the current window
         
         while len(remaining_items) > 0:
-            # 找到下一个可以添加的物品（不与当前窗口中的类别重复）
+            # Find the next item to add（Do not duplicate categories in the current window）
             found = False
             
-            # 首先尝试找到类别不重复的物品
+            # First try to find items with non-duplicate categories
             for i, (item_id, score) in enumerate(remaining_items):
                 item_category = item_to_category.get(item_id, 1)
                 
-                # 检查当前窗口（最近window_size个）中是否已有该类别
+                # Check current window（recentwindow_sizeindivual）Does the category already exist in
                 if item_category not in current_window_categories:
-                    # 可以添加
+                    # can be added
                     reordered_recommendations.append((item_id, score))
                     remaining_items.pop(i)
                     
-                    # 更新窗口：添加新类别，移除最旧的类别
+                    # update window：Add new category，Remove oldest category
                     current_window_categories.append(item_category)
                     if len(current_window_categories) > window_size:
                         current_window_categories.pop(0)
@@ -437,58 +437,58 @@ def _simulate_user_worker(args):
                     found = True
                     break
             
-            # 如果找不到不重复的类别，选择分数最高的物品（允许重复，但尽量保持多样性）
+            # If no unique categories are found，Choose the item with the highest score（Allow duplicates，But try to keep it diverse）
             if not found:
-                # 按分数排序，选择分数最高的
+                # Sort by score，Choose the one with the highest score
                 remaining_items.sort(key=lambda x: x[1], reverse=True)
                 item_id, score = remaining_items.pop(0)
                 item_category = item_to_category.get(item_id, 1)
                 
                 reordered_recommendations.append((item_id, score))
                 
-                # 更新窗口
+                # update window
                 current_window_categories.append(item_category)
                 if len(current_window_categories) > window_size:
                     current_window_categories.pop(0)
         
         return reordered_recommendations
     
-    # 重置用户状态
+    # Reset user status
     user_agent.reset_state()
     user_records = []
     round_num = 0
-    # 只记录当前轮次真正观看过的物品（用于去重）
+    # Only record items that have been actually viewed in the current round（Used to remove duplicates）
     watched_item_ids_current_round = set()
-    # 跟踪用户最近推荐的物品类别（用于避免连续同类内容重复）
+    # Track the categories of items recently recommended by users（Used to avoid duplication of consecutive similar content）
     recent_recommended_categories = []
     max_rounds = 1000
     
-    # 模拟交互
+    # simulate interaction
     while user_agent.total_watched_time < target_watch_time and round_num < max_rounds:
         round_num += 1
-        recommendation_batch = 0  # 记录这一轮中推荐批次数
+        recommendation_batch = 0  # Record the number of recommended batches in this round
         
-        # 在这一轮中持续推荐，直到达到目标时长或无法获取新推荐
+        # Keep recommending this round，Until the target duration is reached or new recommendations cannot be obtained
         while user_agent.total_watched_time < target_watch_time:
             recommendation_batch += 1
             
-            # 获取推荐列表（排除所有历史已观看的物品）
+            # Get recommendation list（Exclude all historically viewed items）
             try:
-                # 从推荐系统获取所有历史已观看的物品（跨轮次）
+                # Get all historically viewed items from the recommendation system（Across rounds）
                 historical_watched_items = get_user_watched_items_from_history(
                     user_agent.user_id, recommender
                 )
                 
-                # 合并当前轮次已观看的物品
+                # Merge items viewed in the current round
                 all_watched_items = historical_watched_items | watched_item_ids_current_round
                 
-                # 构建排除列表（用于推荐系统）
+                # Build exclusion list（Used in recommendation systems）
                 user_ratings_df = pd.DataFrame([
                     {'movieId': item_id} for item_id in all_watched_items
                 ])
                 
-                # 推荐时排除所有已观看的物品
-                # 大幅增加推荐数量：每轮至少推荐500-1000个物品，确保有足够的候选
+                # Exclude all viewed items from recommendations
+                # Significantly increase the number of recommendations：At least recommended every round500-1000items，Make sure there are enough candidates
                 min_recommendations = max(500, n_recommendations_per_round * 50)
                 raw_recommendations = recommender.recommend(
                     user_id=user_agent.user_id,
@@ -497,7 +497,7 @@ def _simulate_user_worker(args):
                     user_ratings=user_ratings_df if len(user_ratings_df) > 0 else None
                 )
                 
-                # 根据类别多样性限制推荐
+                # Limit recommendations based on category diversity
                 recommendations = limit_recommendations_by_category_diversity(
                     raw_recommendations,
                     user_agent,
@@ -508,7 +508,7 @@ def _simulate_user_worker(args):
                     min_items_per_category=3
                 )
                 
-                # 添加20%的随机物品，80%保持按偏好推荐
+                # Add to20%of random items，80%Keep recommended by preference
                 recommendations = add_random_items_to_recommendations(
                     recommendations,
                     all_watched_items,
@@ -517,7 +517,7 @@ def _simulate_user_worker(args):
                     ratio_random=0.2
                 )
                 
-                # 应用连续5个物品中避免同类内容重复的约束
+                # Apply continuously5Constraints to avoid duplication of similar content in items
                 recommendations = ensure_no_consecutive_same_category(
                     recommendations,
                     item_to_category,
@@ -525,22 +525,22 @@ def _simulate_user_worker(args):
                     window_size=5
                 )
                 
-                # 如果推荐数量仍然不足，尝试获取更多推荐并手动过滤
+                # If the recommended quantity is still insufficient，Try to get more recommendations and filter manually
                 if len(recommendations) < 100:
                     try:
-                        max_recommendations = min(10000, recommender.n_items)  # 最多推荐所有物品
+                        max_recommendations = min(10000, recommender.n_items)  # Most recommended of all items
                         all_recommendations_raw = recommender.recommend(
                             user_id=user_agent.user_id,
                             n_recommendations=max_recommendations,
                             exclude_rated=False,
                             user_ratings=None
                         )
-                        # 手动过滤已观看的物品
+                        # Manually filter viewed items
                         all_recommendations = [
                             (item_id, score) for item_id, score in all_recommendations_raw
                             if item_id not in all_watched_items
                         ]
-                        # 再次应用类别多样性限制
+                        # Apply category diversity restrictions again
                         recommendations = limit_recommendations_by_category_diversity(
                             all_recommendations,
                             user_agent,
@@ -550,7 +550,7 @@ def _simulate_user_worker(args):
                             n_core_categories=3,
                             min_items_per_category=3
                         )
-                        # 添加随机物品
+                        # Add random items
                         recommendations = add_random_items_to_recommendations(
                             recommendations,
                             all_watched_items,
@@ -558,7 +558,7 @@ def _simulate_user_worker(args):
                             recommender,
                             ratio_random=0.2
                         )
-                        # 应用连续5个物品中避免同类内容重复的约束
+                        # Apply continuously5Constraints to avoid duplication of similar content in items
                         recommendations = ensure_no_consecutive_same_category(
                             recommendations,
                             item_to_category,
@@ -568,44 +568,44 @@ def _simulate_user_worker(args):
                     except Exception as e:
                         pass
                 
-                # 如果还是没有推荐，说明所有物品都已处理
+                # If there is still no recommendation，Indicates that all items have been processed
                 if len(recommendations) == 0:
                     historical_watched_items = get_user_watched_items_from_history(
                         user_agent.user_id, recommender
                     )
                     all_watched_count = len(historical_watched_items | watched_item_ids_current_round)
-                    print(f"  警告: 用户 {user_agent.user_id} 在第{round_num}轮第{recommendation_batch}批后无法获取新推荐，"
-                          f"已处理物品数={all_watched_count}/{recommender.n_items}，"
-                          f"当前观看时长={user_agent.total_watched_time:.2f}分钟")
-                    break  # 退出内层循环，进入下一轮
+                    print(f"  warn: user {user_agent.user_id} In the first{round_num}wheel{recommendation_batch}Unable to obtain new recommendations after approval，"
+                          f"Number of items processed={all_watched_count}/{recommender.n_items}，"
+                          f"Current viewing time={user_agent.total_watched_time:.2f}minute")
+                    break  # Exit inner loop，Go to next round
                     
             except Exception as e:
-                print(f"警告: 用户 {user_agent.user_id} 推荐失败: {e}")
+                print(f"warn: user {user_agent.user_id} Recommendation failed: {e}")
                 import traceback
                 traceback.print_exc()
-                break  # 退出内层循环
+                break  # Exit inner loop
             
-            # 处理推荐列表
+            # Processing recommendation lists
             items_processed_in_batch = 0
             for item_id, predicted_score in recommendations:
                 if user_agent.total_watched_time >= target_watch_time:
                     break
                 
-                # 如果该物品在当前轮次已经处理过，跳过（避免重复处理）
+                # If the item has already been processed in the current round，jump over（Avoid duplication of processing）
                 if item_id in watched_item_ids_current_round:
                     continue
                 
                 items_processed_in_batch += 1
                 
-                # 获取物品类别
+                # Get item category
                 item_category = item_to_category.get(item_id, 1)
                 
-                # 更新最近推荐的物品类别（用于下一批推荐的约束）
+                # Update recently recommended item categories（Constraints for the next batch of recommendations）
                 recent_recommended_categories.append(item_category)
                 if len(recent_recommended_categories) > 5:
                     recent_recommended_categories.pop(0)
                 
-                # 用户决定是否观看
+                # User decides whether to watch
                 watch, watch_time = user_agent.decide_watch(
                     item_id=item_id,
                     item_category=item_category,
@@ -613,7 +613,7 @@ def _simulate_user_worker(args):
                     item_duration=5.0
                 )
                 
-                # 记录交互
+                # Record interaction
                 record = {
                     'round': round_num,
                     'user_id': user_agent.user_id,
@@ -627,11 +627,11 @@ def _simulate_user_worker(args):
                 }
                 user_records.append(record)
                 
-                # 只有真正观看的物品才加入已观看集合，并更新推荐系统历史
+                # Only items that are actually viewed are added to the watched collection，and update the recommendation system history
                 if watch:
                     watched_item_ids_current_round.add(item_id)
                     
-                    # 更新推荐系统的用户历史（用于下一批推荐）
+                    # Update user history of recommendation system（Used for next batch of recommendations）
                     try:
                         new_interaction = pd.DataFrame([{
                             'userId': user_agent.user_id,
@@ -643,11 +643,11 @@ def _simulate_user_worker(args):
                     except Exception as e:
                         pass
                 else:
-                    # 对于拒绝的物品，也标记为已处理（避免同一轮重复推荐）
+                    # For rejected items，Also marked as processed（Avoid repeated recommendations in the same round）
                     watched_item_ids_current_round.add(item_id)
             
-            # 如果这一批推荐的物品都处理完了，继续获取下一批推荐
-            # （循环会继续，重新获取推荐，除非达到目标时长或无法获取新推荐）
+            # If all recommended items in this batch have been processed，Continue to get the next batch of recommendations
+            # （The cycle will continue，Get recommendations again，Unless the target duration is reached or new recommendations cannot be obtained）
     
     return {
         'user_id': user_agent.user_id,
@@ -659,7 +659,7 @@ def _simulate_user_worker(args):
 
 class ParallelInteractionSimulator:
     """
-    并行交互模拟器类：使用多进程并行处理用户交互
+    Parallel interactive simulator class：Using multiple processes to handle user interactions in parallel
     """
     
     def __init__(self, recommender, items_df: pd.DataFrame, 
@@ -667,34 +667,34 @@ class ParallelInteractionSimulator:
                  target_watch_time: float = 300.0,
                  n_workers: Optional[int] = None):
         """
-        初始化并行交互模拟器
+        Initialize the parallel interactive simulator
         
         Args:
-            recommender: 训练好的推荐系统（DINRecommender）
-            items_df: 物品DataFrame
-            user_agents: 用户Agent列表
-            target_watch_time: 目标观看时长（分钟）
-            n_workers: 工作进程数（None表示使用CPU核心数）
+            recommender: Well-trained recommendation system（DINRecommender）
+            items_df: thingDataFrame
+            user_agents: userAgentlist
+            target_watch_time: Target watch time（minute）
+            n_workers: Number of worker processes（NoneIndicates the use ofCPUNumber of cores）
         """
         self.recommender = recommender
         self.items_df = items_df
         self.user_agents = user_agents
         self.target_watch_time = target_watch_time
         
-        # 设置工作进程数
+        # Set the number of worker processes
         if n_workers is None:
-            # 默认使用CPU核心数，但不超过64（GPU工作进程数）
+            # Used by defaultCPUNumber of cores，but no more than64（GPUNumber of worker processes）
             n_workers = min(mp.cpu_count(), 64)
         self.n_workers = n_workers
         
-        # 构建物品ID到类别的映射
+        # Build itemsIDMapping to categories
         self.item_to_category = self._build_item_category_map()
         
-        # 交互记录
+        # Interaction record
         self.interaction_records = []
     
     def _build_item_category_map(self) -> Dict[int, int]:
-        """构建物品ID到类别的映射"""
+        """Build itemsIDMapping to categories"""
         item_to_category = {}
         
         try:
@@ -719,55 +719,55 @@ class ParallelInteractionSimulator:
     
     def simulate_all_users(self, n_recommendations_per_round: int = 10) -> List[Dict]:
         """
-        并行模拟所有用户的交互过程
+        Simulate all user interactions in parallel
         
         Args:
-            n_recommendations_per_round: 每轮推荐的物品数量
+            n_recommendations_per_round: Recommended number of items per round
         
         Returns:
-            所有用户的交互记录列表
+            List of interaction records for all users
         """
-        print(f"\n开始并行模拟 {len(self.user_agents)} 个用户的交互...")
-        print(f"使用 {self.n_workers} 个工作进程")
+        print(f"\nStart parallel simulation {len(self.user_agents)} user interaction...")
+        print(f"use {self.n_workers} work processes")
         
-        # 保存临时文件（用于传递给子进程）
+        # Save temporary files（For passing to child process）
         temp_dir = "temp_interaction_parallel"
         os.makedirs(temp_dir, exist_ok=True)
         
         items_df_path = os.path.join(temp_dir, "items_df.csv")
         
-        # 保存推荐系统（子进程会重新加载）
-        # 首先尝试使用已有的模型路径
+        # Save recommendation system（The child process will reload）
+        # First try using an existing model path
         recommender_path = getattr(self.recommender, '_saved_path', None)
         
-        # 检查路径是否存在
+        # Check if the path exists
         if recommender_path:
             model_file = recommender_path + "_model.pt" if not recommender_path.endswith("_model.pt") else recommender_path
             if not os.path.exists(model_file):
                 recommender_path = None
         
         if recommender_path is None:
-            # 临时保存推荐系统
+            # Temporarily save recommendation system
             recommender_path = os.path.join(temp_dir, "recommender_temp")
             try:
-                print(f"临时保存推荐系统到: {recommender_path}")
+                print(f"Temporarily save the recommendation system to: {recommender_path}")
                 self.recommender.save(recommender_path, save_format='csv')
                 self.recommender._saved_path = recommender_path
             except Exception as e:
-                print(f"警告: 保存推荐系统失败: {e}")
-                # 使用默认路径
+                print(f"warn: Failed to save recommendation system: {e}")
+                # Use default path
                 recommender_path = "recommendersys/din_model_watch_time"
-                print(f"使用默认路径: {recommender_path}")
+                print(f"Use default path: {recommender_path}")
         
-        # 保存物品DataFrame
+        # save itemsDataFrame
         self.items_df.to_csv(items_df_path, index=False, encoding='utf-8-sig')
         
-        # 准备任务参数
+        # Prepare task parameters
         tasks = []
         for i, user_agent in enumerate(self.user_agents):
             user_agent_data = {
                 'persona': user_agent.persona,
-                'random_seed': 42 + i  # 保持随机种子一致性
+                'random_seed': 42 + i  # Maintain random seed consistency
             }
             tasks.append((
                 user_agent_data,
@@ -778,17 +778,17 @@ class ParallelInteractionSimulator:
                 n_recommendations_per_round
             ))
         
-        # 使用进程池并行处理
+        # Parallel processing using process pool
         start_time = time.time()
         all_results = []
         total_users = len(self.user_agents)
         
-        print(f"\n⏳ 开始并行处理 {total_users} 个用户...")
-        print(f"   工作进程数: {self.n_workers}")
-        print(f"   每轮推荐数: {n_recommendations_per_round}")
+        print(f"\n⏳ Start parallel processing {total_users} users...")
+        print(f"   Number of worker processes: {self.n_workers}")
+        print(f"   Number of recommendations per round: {n_recommendations_per_round}")
         
         with mp.Pool(processes=self.n_workers) as pool:
-            # 使用imap_unordered以获取进度
+            # useimap_unorderedto get progress
             results = pool.imap_unordered(_simulate_user_worker, tasks)
             
             completed = 0
@@ -799,7 +799,7 @@ class ParallelInteractionSimulator:
                 current_time = time.time()
                 elapsed = current_time - start_time
                 
-                # 每完成10个用户或每10秒打印一次进度
+                # every completed10users or each10Print progress once every second
                 if completed % 10 == 0 or completed == total_users or (current_time - last_progress_time) >= 10:
                     last_progress_time = current_time
                     progress_pct = (completed / total_users) * 100
@@ -807,23 +807,23 @@ class ParallelInteractionSimulator:
                     remaining_users = total_users - completed
                     estimated_remaining = avg_time_per_user * remaining_users
                     
-                    print(f"  📈 进度: {completed}/{total_users} ({progress_pct:.1f}%) "
-                          f"| 已用时: {elapsed:.0f}秒 ({elapsed/60:.1f}分钟) "
-                          f"| 平均: {avg_time_per_user:.1f}秒/用户", end="")
+                    print(f"  📈 schedule: {completed}/{total_users} ({progress_pct:.1f}%) "
+                          f"| Elapsed time: {elapsed:.0f}Second ({elapsed/60:.1f}minute) "
+                          f"| average: {avg_time_per_user:.1f}Second/user", end="")
                     if remaining_users > 0 and completed > 0:
-                        print(f" | 预计剩余: {estimated_remaining:.0f}秒 ({estimated_remaining/60:.1f}分钟)")
+                        print(f" | Estimated remaining: {estimated_remaining:.0f}Second ({estimated_remaining/60:.1f}minute)")
                     else:
                         print()
         
         elapsed_time = time.time() - start_time
         
-        # 合并所有用户的记录
+        # Merge records for all users
         all_records = []
         total_watch_time_sum = 0
         total_watched_items = 0
         total_interactions = 0
         
-        # 统计信息（不打印每个用户的详细信息，只打印统计）
+        # Statistics（Don't print each user's details，Only print statistics）
         for result in all_results:
             all_records.extend(result['records'])
             total_watch_time_sum += result['total_watch_time']
@@ -832,16 +832,16 @@ class ParallelInteractionSimulator:
         
         self.interaction_records = all_records
         
-        print(f"\n✅ 并行模拟完成！")
-        print(f"   📊 统计信息:")
-        print(f"      总耗时: {elapsed_time:.1f}秒 ({elapsed_time/60:.2f}分钟)")
-        print(f"      平均每用户: {elapsed_time/len(self.user_agents):.2f}秒")
-        print(f"      总观看时长: {total_watch_time_sum:.2f}分钟")
-        print(f"      总观看物品数: {total_watched_items}")
-        print(f"      总交互数: {total_interactions}")
-        print(f"      平均每用户观看时长: {total_watch_time_sum/len(self.user_agents):.2f}分钟")
+        print(f"\n✅ Parallel simulation completed！")
+        print(f"   📊 Statistics:")
+        print(f"      Total time spent: {elapsed_time:.1f}Second ({elapsed_time/60:.2f}minute)")
+        print(f"      average per user: {elapsed_time/len(self.user_agents):.2f}Second")
+        print(f"      Total watch time: {total_watch_time_sum:.2f}minute")
+        print(f"      Total number of items viewed: {total_watched_items}")
+        print(f"      Total interactions: {total_interactions}")
+        print(f"      Average viewing time per user: {total_watch_time_sum/len(self.user_agents):.2f}minute")
         
-        # 清理临时文件
+        # Clean temporary files
         try:
             import shutil
             if os.path.exists(temp_dir) and temp_dir.startswith("temp_"):
@@ -852,25 +852,25 @@ class ParallelInteractionSimulator:
         return all_records
     
     def save_interactions(self, output_path: str):
-        """保存交互记录到CSV文件"""
+        """Save interaction records toCSVdocument"""
         if len(self.interaction_records) == 0:
-            print("警告: 没有交互记录可保存")
+            print("warn: No interaction record to save")
             return
         
         df = pd.DataFrame(self.interaction_records)
         df.to_csv(output_path, index=False, encoding='utf-8-sig')
-        print(f"交互记录已保存到: {output_path}")
+        print(f"Interaction record saved to: {output_path}")
     
     def get_interaction_summary(self) -> Dict:
-        """获取交互摘要统计"""
+        """Get interaction summary statistics"""
         if len(self.interaction_records) == 0:
             return {}
         
         df = pd.DataFrame(self.interaction_records)
         
-        # 转换为Python原生类型（避免JSON序列化错误）
+        # Convert toPythonprimitive type（avoidJSONserialization error）
         def convert_to_python_type(val):
-            """将numpy/pandas类型转换为Python原生类型"""
+            """Willnumpy/pandasType conversion toPythonprimitive type"""
             if pd.isna(val):
                 return None
             if isinstance(val, (np.integer, np.int64, np.int32)):
@@ -898,7 +898,7 @@ class ParallelInteractionSimulator:
         }).reset_index()
         user_stats.columns = ['user_id', 'watched_count', 'total_interactions', 'total_watch_time']
         
-        # 转换用户统计数据中的类型
+        # Convert types in user statistics
         user_stats_dict = user_stats.to_dict('records')
         for stat in user_stats_dict:
             for key, val in stat.items():

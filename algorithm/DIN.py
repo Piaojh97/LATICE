@@ -15,7 +15,7 @@ warnings.filterwarnings("ignore")
 
 class Dice(nn.Module):
     """
-    Data Adaptive Activation Function in DIN，近似 CoLLM 中 RecEncoder_DIN 的实现。
+    Data Adaptive Activation Function in DIN，approximate CoLLM middle RecEncoder_DIN realization。
     """
 
     def __init__(self, emb_size: int, dim: int = 2, epsilon: float = 1e-8):
@@ -32,11 +32,11 @@ class Dice(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         assert x.dim() == self.dim
-        # BatchNorm在batch_size=1时会报错，需要特殊处理
+        # BatchNormexistbatch_size=1An error will be reported when，Requires special handling
         batch_size = x.size(0)
         if batch_size == 1:
-            # batch_size=1时，使用eval模式或者跳过BatchNorm
-            # 临时切换到eval模式，使用running_mean和running_var
+            # batch_size=1hour，useevalmode or skipBatchNorm
+            # Temporarily switch toevalmodel，userunning_meanandrunning_var
             was_training = self.bn.training
             self.bn.eval()
             if self.dim == 2:
@@ -47,11 +47,11 @@ class Dice(nn.Module):
                 x_p = self.sigmoid(self.bn(x))
                 out = self.alpha * (1 - x_p) * x + x_p * x
                 out = torch.transpose(out, 1, 2)
-            # 恢复原来的训练状态
+            # Return to original training status
             if was_training:
                 self.bn.train()
         else:
-            # 正常情况
+            # normal situation
             if self.dim == 2:
                 x_p = self.sigmoid(self.bn(x))
                 out = self.alpha * (1 - x_p) * x + x_p * x
@@ -65,7 +65,7 @@ class Dice(nn.Module):
 
 class FullyConnectedLayer(nn.Module):
     """
-    与 CoLLM 中 FullyConnectedLayer 类似的多层感知机模块。
+    and CoLLM middle FullyConnectedLayer Similar multilayer perceptron modules。
     """
 
     def __init__(
@@ -122,7 +122,7 @@ class FullyConnectedLayer(nn.Module):
 
 class LocalActivationUnit(nn.Module):
     """
-    DIN 中的局部激活单元，建模 target item 与历史行为的细粒度交互。
+    DIN local activation unit in，Modeling target item Fine-grained interaction with historical behavior。
     """
 
     def __init__(self, hidden_unit=None, embedding_dim: int = 4, batch_norm: bool = False):
@@ -157,7 +157,7 @@ class LocalActivationUnit(nn.Module):
 
 class AttentionSequencePoolingLayer(nn.Module):
     """
-    基于注意力的序列池化层，与 CoLLM 版本思想一致。
+    Attention-based sequence pooling layer，and CoLLM The version has the same idea。
     """
 
     def __init__(self, embedding_dim: int = 4):
@@ -175,7 +175,7 @@ class AttentionSequencePoolingLayer(nn.Module):
         """
         query_ad: [B,1,D]
         user_behavior: [B,T,D]
-        mask: [B,T] ，为 True 的位置会被置 0
+        mask: [B,T] ，for True The position will be set 0
         return: [B,1,D]
         """
         att_score = self.local_att(query_ad, user_behavior)  # [B,T,1]
@@ -190,13 +190,13 @@ class AttentionSequencePoolingLayer(nn.Module):
 
 class DINDataset(Dataset):
     """
-    简单的 DIN 训练数据集：
+    simple DIN training data set：
     - user_ids: [N]
     - item_ids: [N]
     - labels:   [N]
-    - histories: [N, max_len]  (用 0 作为 padding 的 item id)
-    - category_ids: [N]  (可选，类别id，0为padding)
-    - history_category_dist: [N, n_categories]  (可选，用户历史类别分布，归一化的向量)
+    - histories: [N, max_len]  (use 0 as padding of item id)
+    - category_ids: [N]  (Optional，categoryid，0forpadding)
+    - history_category_dist: [N, n_categories]  (Optional，User history category distribution，normalized vector)
     """
 
     def __init__(
@@ -253,10 +253,10 @@ class DINDataset(Dataset):
 
 class DINModel(nn.Module):
     """
-    更接近 CoLLM 中 RecEncoder_DIN 的 DIN 模型：
-    - 使用 Dice 激活、多层感知机和 AttentionSequencePoolingLayer；
-    - 输入为 (user_ids, item_ids, histories, category_ids)，histories 为 item index 序列，0 为 padding。
-    - 支持类别特征（level_1_id）
+    closer CoLLM middle RecEncoder_DIN of DIN Model：
+    - use Dice activation、multilayer perceptron and AttentionSequencePoolingLayer；
+    - Enter as (user_ids, item_ids, histories, category_ids)，histories for item index sequence，0 for padding。
+    - Support category features（level_1_id）
     """
 
     def __init__(
@@ -266,7 +266,7 @@ class DINModel(nn.Module):
         embedding_dim: int = 16,
         hidden_units=None,
         drop: float = 0.2,
-        n_categories: int = 0,  # 类别数量，0表示不使用类别
+        n_categories: int = 0,  # Number of categories，0Indicates that categories are not used
     ):
         super().__init__()
         if hidden_units is None:
@@ -278,49 +278,49 @@ class DINModel(nn.Module):
         self.n_categories = n_categories
         self.use_category = n_categories > 0
 
-        # 与 RecEncoder_DIN 类似，将总 embedding_dim 分成多份
-        # 如果使用类别，分成4份（user, item, history, category），否则3份
+        # and RecEncoder_DIN similar，General embedding_dim Divide into multiple portions
+        # If using categories，divided into4share（user, item, history, category），otherwise3share
         if self.use_category:
             self.emb_dim = embedding_dim // 4
         else:
             self.emb_dim = embedding_dim // 3
 
-        # 用户、目标物品、历史物品的 embedding
+        # user、target item、historical items embedding
         self.user_embedding = nn.Embedding(n_users, self.emb_dim)
-        # item 以 0 作为 padding id，所以尺寸为 n_items + 1
+        # item by 0 as padding id，So the size is n_items + 1
         self.item_embedding = nn.Embedding(n_items + 1, self.emb_dim, padding_idx=0)
         self.history_embedding = nn.Embedding(n_items + 1, self.emb_dim, padding_idx=0)
         
-        # 类别embedding（如果使用类别）
+        # categoryembedding（If using categories）
         if self.use_category:
-            # category 以 0 作为 padding id
+            # category by 0 as padding id
             self.category_embedding = nn.Embedding(n_categories + 1, self.emb_dim, padding_idx=0)
 
-        # 注意力池化层
+        # attention pooling layer
         self.attn = AttentionSequencePoolingLayer(embedding_dim=self.emb_dim)
 
-        # 历史类别分布特征映射层（如果使用类别）
-        # 将历史类别分布（n_categories维）映射到emb_dim维
+        # Historical category distribution feature mapping layer（If using categories）
+        # Distribute historical categories（n_categoriesdimension）mapped toemb_dimdimension
         if self.use_category:
             self.history_category_proj = nn.Linear(n_categories, self.emb_dim)
         else:
             self.history_category_proj = None
         
-        # 全连接层（Dice 激活）
-        # 如果使用类别和历史类别分布：输入为 [item_emb, attn_hist, user_emb, category_emb, history_cat_dist_emb] 共 5 * emb_dim
-        # 如果只使用类别：输入为 [item_emb, attn_hist, user_emb, category_emb] 共 4 * emb_dim
-        # 否则：输入为 [item_emb, attn_hist, user_emb] 共 3 * emb_dim
+        # Fully connected layer（Dice activation）
+        # If using categories and historical category distributions：Enter as [item_emb, attn_hist, user_emb, category_emb, history_cat_dist_emb] common 5 * emb_dim
+        # If only using categories：Enter as [item_emb, attn_hist, user_emb, category_emb] common 4 * emb_dim
+        # otherwise：Enter as [item_emb, attn_hist, user_emb] common 3 * emb_dim
         if self.use_category:
-            # 基础4个特征 + 历史类别分布特征
+            # Base4features + Historical category distribution characteristics
             fc_input_size = self.emb_dim * 5
         else:
             fc_input_size = self.emb_dim * 3
             
         self.fc_layer = FullyConnectedLayer(
             input_size=fc_input_size,
-            hidden_unit=hidden_units + [1],  # CoLLM使用[200,80,1]，最后1是输出维度
+            hidden_unit=hidden_units + [1],  # CoLLMuse[200,80,1]，at last1is the output dimension
             batch_norm=False,
-            sigmoid=False,  # 移除sigmoid，返回logits，使用BCEWithLogitsLoss
+            sigmoid=False,  # Removesigmoid，returnlogits，useBCEWithLogitsLoss
             activation="dice",
             dropout=drop,
             dice_dim=2,
@@ -329,7 +329,7 @@ class DINModel(nn.Module):
         self._init_weights()
 
     def _init_weights(self):
-        # 参考 RecEncoder_DIN 的初始化方式
+        # refer to RecEncoder_DIN Initialization method
         for m in self.modules():
             if isinstance(m, nn.Linear):
                 nn.init.xavier_normal_(m.weight.data)
@@ -345,45 +345,45 @@ class DINModel(nn.Module):
         Args:
             user_ids: [B]
             item_ids: [B]
-            histories: [B, L]  历史物品 id 序列，0 为 padding
-            category_ids: [B] 类别id，可选，如果为None且use_category=True则使用0（padding）
-            history_category_dist: [B, n_categories] 用户历史类别分布，可选
+            histories: [B, L]  historical items id sequence，0 for padding
+            category_ids: [B] categoryid，Optional，if forNoneanduse_category=Truethen use0（padding）
+            history_category_dist: [B, n_categories] User history category distribution，Optional
         Returns:
-            logits: [B]，logits值（未经过sigmoid），用于BCEWithLogitsLoss和AUC计算
+            logits: [B]，logitsvalue（not passedsigmoid），used forBCEWithLogitsLossandAUCcalculate
         """
-        # 基础 embedding
+        # Base embedding
         user_emb = self.user_embedding(user_ids)  # [B, D]
         item_emb = self.item_embedding(item_ids)  # [B, D]
 
-        # 历史物品嵌入 [B, L, D]
+        # Historical item embedding [B, L, D]
         hist_emb = self.history_embedding(histories)
 
-        # mask：历史为 0 的位置视为 padding
+        # mask：The history is 0 position is regarded as padding
         mask = histories.eq(0)  # [B,L]
 
-        # 注意：AttentionSequencePoolingLayer 期望 query_ad 形状为 [B,1,D]
+        # Notice：AttentionSequencePoolingLayer expect query_ad The shape is [B,1,D]
         browse_atten = self.attn(item_emb.unsqueeze(1), hist_emb, mask=mask)  # [B,1,D]
 
-        # 拼接特征
+        # splicing features
         if self.use_category:
-            # 如果提供了category_ids，使用它们；否则使用0（padding）
+            # if providedcategory_ids，use them；Otherwise use0（padding）
             if category_ids is None:
                 category_ids = torch.zeros_like(item_ids)
             category_emb = self.category_embedding(category_ids)  # [B, D]
             
-            # 处理历史类别分布特征
+            # Processing historical category distribution features
             if history_category_dist is not None and self.history_category_proj is not None:
-                # 将历史类别分布映射到embedding维度
+                # Map historical category distribution toembeddingDimensions
                 history_cat_emb = self.history_category_proj(history_category_dist)  # [B, D]
-                # 拼接特征 [item_emb, att_hist, user_emb, category_emb, history_cat_emb]
+                # splicing features [item_emb, att_hist, user_emb, category_emb, history_cat_emb]
                 concat_feature = torch.cat(
                     [item_emb, browse_atten.squeeze(1), user_emb, category_emb, history_cat_emb],
                     dim=-1,
                 )  # [B, 5D]
             else:
-                # 如果没有历史类别分布，使用零向量
+                # If there is no historical category distribution，Use zero vector
                 if self.history_category_proj is not None:
-                    # 创建零向量作为历史类别分布
+                    # Create zero vectors as historical class distributions
                     batch_size = user_ids.size(0)
                     zero_dist = torch.zeros(batch_size, self.n_categories, device=user_ids.device, dtype=torch.float32)
                     history_cat_emb = self.history_category_proj(zero_dist)  # [B, D]
@@ -392,28 +392,28 @@ class DINModel(nn.Module):
                         dim=-1,
                     )  # [B, 5D]
                 else:
-                    # 拼接特征 [item_emb, att_hist, user_emb, category_emb]
+                    # splicing features [item_emb, att_hist, user_emb, category_emb]
                     concat_feature = torch.cat(
                         [item_emb, browse_atten.squeeze(1), user_emb, category_emb],
                         dim=-1,
                     )  # [B, 4D]
         else:
-            # 拼接特征 [item_emb, att_hist, user_emb]
+            # splicing features [item_emb, att_hist, user_emb]
             concat_feature = torch.cat(
                 [item_emb, browse_atten.squeeze(1), user_emb],
                 dim=-1,
             )  # [B, 3D]
 
-        # 返回logits（未经过sigmoid），用于BCEWithLogitsLoss和AUC计算
+        # returnlogits（not passedsigmoid），used forBCEWithLogitsLossandAUCcalculate
         out = self.fc_layer(concat_feature).squeeze(-1)
         return out
 
 
 class DINRecommender:
     """
-    DIN 推荐器：
-    - 训练时使用 (user, item, label, history) 做二分类；
-    - 预测时给出用户点击该 item 的得分（sigmoid(logit)）。
+    DIN Recommender：
+    - Used during training (user, item, label, history) Do two classifications；
+    - When predicting, it is given that the user clicks the item score（sigmoid(logit)）。
     """
 
     def __init__(
@@ -449,43 +449,43 @@ class DINRecommender:
         self.n_users = 0
         self.n_items = 0
         
-        # 类别相关
+        # Category related
         self.item_category_map = None  # {item_id: category_id}
         self.category_index_map = None  # {category_id: category_idx}
         self.n_categories = 0
 
-        # 训练阶段统计的每个用户的正反馈历史（用 item index 表示）
+        # The positive feedback history of each user counted during the training phase（use item index express）
         self.user_history = {}
 
     def _build_mappings(self, df: pd.DataFrame, item_category_map: Optional[dict] = None):
         """
-        根据给定的 DataFrame 构建 userId / movieId 到 索引 的映射。
-        为了在 valid/test 中也支持冷启动用户，建议传入 train+valid+test 的拼接。
+        According to the given DataFrame build userId / movieId arrive index mapping。
+        in order to be in valid/test Cold boot users are also supported in，It is recommended to pass in train+valid+test splicing。
         
         Args:
-            df: 数据DataFrame
-            item_category_map: 物品到类别的映射 {item_id: category_id}，可选
+            df: dataDataFrame
+            item_category_map: Item to category mapping {item_id: category_id}，Optional
         """
-        # 统一转换为字符串类型以便排序（避免混合类型导致的排序错误）
+        # Uniform conversion to string type for sorting（Avoid sorting errors caused by mixed types）
         user_ids = sorted([str(uid) for uid in df["userId"].unique().tolist()])
         item_ids = sorted([str(iid) for iid in df["movieId"].unique().tolist()])
 
         self.user_index_map = {uid: idx for idx, uid in enumerate(user_ids)}
         self.index_user_map = {idx: uid for uid, idx in self.user_index_map.items()}
 
-        # item 从 1 开始编号，0 预留给 padding
+        # item from 1 start number，0 reserved for padding
         self.item_index_map = {iid: idx + 1 for idx, iid in enumerate(item_ids)}
         self.index_item_map = {idx: iid for iid, idx in self.item_index_map.items()}
 
         self.n_users = len(user_ids)
         self.n_items = len(item_ids)
         
-        # 构建类别映射
+        # Build category mapping
         self.item_category_map = item_category_map
         if item_category_map is not None and len(item_category_map) > 0:
-            # 获取所有唯一的类别ID
+            # Get all unique categoriesID
             unique_categories = sorted(set(item_category_map.values()))
-            # 类别从1开始编号，0预留给padding
+            # Category from1start number，0reserved forpadding
             self.category_index_map = {cat_id: idx + 1 for idx, cat_id in enumerate(unique_categories)}
             self.n_categories = len(unique_categories)
         else:
@@ -494,13 +494,13 @@ class DINRecommender:
 
     def _build_train_dataset(self, train_df: pd.DataFrame) -> DINDataset:
         """
-        从 train_df 构建 DIN 训练样本：
-        - 历史序列只使用 label == 1 的正反馈；
-        - 历史按时间排序，截断到 max_history_len。
-        - 包含类别信息（如果可用）
-        - 包含用户历史类别分布（如果可用）
+        from train_df build DIN training samples：
+        - Historical sequences only use label == 1 positive feedback；
+        - History sorted by time，Truncated to max_history_len。
+        - Contains category information（if available）
+        - Contains user history category distribution（if available）
         """
-        # 复制并按用户 + 时间排序，保证时间顺序
+        # Copy and press user + Time sorting，Ensure chronological order
         df = train_df.sort_values(["userId", "Timestamp"])
 
         user_list = []
@@ -510,14 +510,14 @@ class DINRecommender:
         category_list = [] if self.n_categories > 0 else None
         history_category_dist_list = [] if self.n_categories > 0 else None
 
-        # 为每个用户维护一个正反馈 history（用 item index）
+        # Maintain a positive feedback for each user history（use item index）
         self.user_history = {}
 
         for uid, group in df.groupby("userId"):
-            history = []  # 历史物品index列表
-            history_item_ids = []  # 历史物品ID列表（用于计算类别分布）
+            history = []  # historical itemsindexlist
+            history_item_ids = []  # historical itemsIDlist（used to calculate class distribution）
             
-            # 统一转换为字符串类型以便查找
+            # Uniformly convert to string type for easy search
             uid_str = str(uid)
             
             for _, row in group.iterrows():
@@ -527,8 +527,8 @@ class DINRecommender:
                 if u_idx is None or i_idx is None:
                     continue
 
-                # 构造当前样本
-                # history 只截取最后 max_history_len 个
+                # Construct the current sample
+                # history Only intercept the last max_history_len indivual
                 if len(history) == 0:
                     hist_indices = [0] * self.max_history_len
                 else:
@@ -540,53 +540,53 @@ class DINRecommender:
                 label_list.append(int(row["label"]))
                 history_list.append(hist_indices)
                 
-                # 添加目标物品的类别信息
+                # Add category information of the target item
                 if category_list is not None:
                     item_id = row["movieId"]
-                    # item_category_map的key可能是整数或字符串，需要尝试两种类型
+                    # item_category_mapofkeyMay be an integer or a string，Need to try two types
                     category_id = self.item_category_map.get(item_id, None)
                     if category_id is None:
                         category_id = self.item_category_map.get(item_id_str, None)
                     if category_id is not None:
-                        cat_idx = self.category_index_map.get(category_id, 0)  # 0为padding
+                        cat_idx = self.category_index_map.get(category_id, 0)  # 0forpadding
                     else:
                         cat_idx = 0
                     category_list.append(cat_idx)
                 
-                # 计算用户历史类别分布
+                # Calculate user historical category distribution
                 if history_category_dist_list is not None:
-                    # 计算当前历史中各类别的分布
+                    # Calculate the distribution of each category in the current history
                     category_counts = np.zeros(self.n_categories, dtype=np.float32)
                     
-                    # 从历史物品ID中统计类别
-                    for hist_item_id in history_item_ids[-self.max_history_len:]:  # 只考虑最近的历史
-                        # item_category_map的key可能是整数或字符串，需要尝试两种类型
+                    # from historical itemsIDMedium statistics category
+                    for hist_item_id in history_item_ids[-self.max_history_len:]:  # Consider only recent history
+                        # item_category_mapofkeyMay be an integer or a string，Need to try two types
                         hist_category_id = self.item_category_map.get(hist_item_id, None)
                         if hist_category_id is None:
                             hist_category_id = self.item_category_map.get(str(hist_item_id), None)
                         if hist_category_id is not None:
                             hist_cat_idx = self.category_index_map.get(hist_category_id, 0)
-                            if hist_cat_idx > 0:  # 0是padding，不计算
-                                # 类别索引从1开始，所以需要减1
+                            if hist_cat_idx > 0:  # 0yespadding，Don't count
+                                # category index from1start，So it needs to be reduced1
                                 category_counts[hist_cat_idx - 1] += 1.0
                     
-                    # 归一化：如果历史中有类别，则归一化；否则使用均匀分布
+                    # normalization：If there are categories in history，Then normalize；Otherwise use uniform distribution
                     total = category_counts.sum()
                     if total > 0:
                         category_dist = category_counts / total
                     else:
-                        # 如果没有历史，使用均匀分布（所有类别等权重）
+                        # if there is no history，Use uniform distribution（All categories equally weighted）
                         category_dist = np.ones(self.n_categories, dtype=np.float32) / self.n_categories
                     
                     history_category_dist_list.append(category_dist)
 
-                # 如果当前是正样本，则加入历史
+                # If the current sample is positive，then join history
                 if int(row["label"]) == 1:
                     history.append(i_idx)
                     history_item_ids.append(row["movieId"])
 
-            # 记录最终的用户历史（训练结束时）
-            # 使用字符串key以保持一致性
+            # Record final user history（at the end of training）
+            # use stringkeyto maintain consistency
             self.user_history[uid_str] = history[-self.max_history_len :]
 
         user_arr = np.array(user_list, dtype="int64")
@@ -607,41 +607,41 @@ class DINRecommender:
 
     def fit(self, train_df: pd.DataFrame, full_df: Optional[pd.DataFrame] = None, writer=None, use_multigpu: bool = None, item_category_map: Optional[dict] = None):
         """
-        训练 DIN 模型。
+        train DIN Model。
 
         Args:
-            train_df: 训练集 DataFrame，至少包含列 userId, movieId, label, Timestamp。
-            full_df:  可选，train+valid+test 的拼接，用于构建完整的 id 映射。
-            writer: TensorBoard SummaryWriter对象，用于记录训练过程
-            use_multigpu: 是否使用多GPU数据并行（None表示自动检测）
-            item_category_map: 物品到类别的映射 {item_id: category_id}，可选
+            train_df: training set DataFrame，Contains at least columns userId, movieId, label, Timestamp。
+            full_df:  Optional，train+valid+test splicing，used to build a complete id mapping。
+            writer: TensorBoard SummaryWriterobject，Used to record the training process
+            use_multigpu: Whether to use muchGPUdata parallelism（NoneIndicates automatic detection）
+            item_category_map: Item to category mapping {item_id: category_id}，Optional
         """
         print(
-            f"开始训练 DIN 模型 (embedding_dim={self.embedding_dim}, "
+            f"Start training DIN Model (embedding_dim={self.embedding_dim}, "
             f"hidden_units={self.hidden_units}, epochs={self.n_epochs})..."
         )
-        print(f"使用设备: {self.device}")
+        print(f"Use equipment: {self.device}")
         
         if item_category_map is not None and len(item_category_map) > 0:
-            print(f"使用类别特征: {len(set(item_category_map.values()))} 个类别")
+            print(f"Use categorical features: {len(set(item_category_map.values()))} categories")
 
         if full_df is None:
             full_df = train_df
 
-        # 1. 构建 id 映射（包括类别映射）
+        # 1. build id mapping（Include category mapping）
         self._build_mappings(full_df, item_category_map=item_category_map)
 
-        # 2. 构建训练数据集
+        # 2. Build training data set
         train_dataset = self._build_train_dataset(train_df)
         
-        # 设置DataLoader参数：优化数据加载性能
-        # 对于大规模数据和GPU训练，优化worker数量
-        # 注意：服务器有64个工作进程，这里设置合理的worker数量
-        # 由于可能并行运行多个训练任务，每个任务使用较少的worker以避免资源竞争
-        num_workers = min(8, (os.cpu_count() or 1) // 8)  # 每个任务使用最多8个worker，留出资源给其他任务
-        num_workers = max(0, num_workers)  # 至少为0（主进程）
-        pin_memory = torch.cuda.is_available()  # GPU可用时使用pin_memory加速
-        persistent_workers = num_workers > 0  # 如果使用worker，启用persistent workers
+        # set upDataLoaderparameter：Optimize data loading performance
+        # For large-scale data andGPUtrain，optimizationworkerquantity
+        # Notice：The server has64work processes，Reasonable settings hereworkerquantity
+        # Since it is possible to run multiple training tasks in parallel，Use less per taskworkerto avoid resource competition
+        num_workers = min(8, (os.cpu_count() or 1) // 8)  # Most used per task8indivualworker，Leave resources for other tasks
+        num_workers = max(0, num_workers)  # at least for0（main process）
+        pin_memory = torch.cuda.is_available()  # GPUUse when availablepin_memoryaccelerate
+        persistent_workers = num_workers > 0  # If usingworker，enablepersistent workers
         
         train_loader = DataLoader(
             train_dataset, 
@@ -650,62 +650,62 @@ class DINRecommender:
             num_workers=num_workers,
             pin_memory=pin_memory,
             persistent_workers=persistent_workers,
-            prefetch_factor=4 if num_workers > 0 else None,  # 增加预取数量
-            drop_last=True  # 丢弃最后一个不完整的batch，避免batch_size=1导致BatchNorm错误
+            prefetch_factor=4 if num_workers > 0 else None,  # Increase the number of prefetches
+            drop_last=True  # Discard the last incomplete onebatch，avoidbatch_size=1lead toBatchNormmistake
         )
 
-        # 3. 构建模型
-        print("正在初始化模型...")
+        # 3. Build model
+        print("Initializing model...")
         self.model = DINModel(
             n_users=self.n_users,
             n_items=self.n_items,
             embedding_dim=self.embedding_dim,
             hidden_units=self.hidden_units,
-            drop=0.2,  # CoLLM使用drop=0.2
-            n_categories=self.n_categories,  # 传入类别数量
+            drop=0.2,  # CoLLMusedrop=0.2
+            n_categories=self.n_categories,  # Number of categories passed in
         ).to(self.device)
         if self.n_categories > 0:
-            print(f"模型初始化完成（包含类别特征，{self.n_categories}个类别）")
+            print(f"Model initialization completed（Contains categorical features，{self.n_categories}categories）")
         else:
-            print("模型初始化完成（未使用类别特征）")
+            print("Model initialization completed（Category features not used）")
         
-        # 支持多GPU数据并行
+        # Support manyGPUdata parallelism
         if use_multigpu is None:
-            # 自动检测：只有在有多个GPU且batch_size足够大时才使用
+            # Automatic detection：Only if there are multipleGPUandbatch_sizeUse only when large enough
             use_multigpu = (torch.cuda.device_count() > 1) and (self.batch_size >= 8)
         elif use_multigpu is False:
-            # 明确禁用多GPU
+            # Explicitly disable multipleGPU
             use_multigpu = False
         
-        # 如果明确设置为False或只有1个GPU，强制使用单GPU
+        # If explicitly set toFalseor only1indivualGPU，Mandatory use orderGPU
         if use_multigpu is False or torch.cuda.device_count() <= 1:
             if torch.cuda.device_count() > 1 and use_multigpu is False:
-                print(f"检测到 {torch.cuda.device_count()} 个GPU，但已明确禁用多GPU，使用单GPU训练")
+                print(f"detected {torch.cuda.device_count()} indivualGPU，However, many have been explicitly disabledGPU，use orderGPUtrain")
             elif torch.cuda.device_count() <= 1:
-                print("使用单GPU训练")
+                print("use orderGPUtrain")
             self._is_parallel = False
         elif use_multigpu and torch.cuda.device_count() > 1:
-            print(f"检测到 {torch.cuda.device_count()} 个GPU，尝试使用数据并行训练")
-            print("正在配置DataParallel...")
+            print(f"detected {torch.cuda.device_count()} indivualGPU，Try using data parallel training")
+            print("ConfiguringDataParallel...")
             try:
-                # DataParallel使用device_ids[0]作为主设备，所以确保模型在cuda:0上
-                # 如果当前设备不是cuda:0，先移动到cuda:0
+                # DataParallelusedevice_ids[0]as master device，So make sure the model is incuda:0superior
+                # If the current device is notcuda:0，first move tocuda:0
                 primary_device = torch.device("cuda:0")
                 if self.device != primary_device:
-                    print(f"将模型从 {self.device} 移动到 {primary_device} 以兼容DataParallel")
+                    print(f"Change the model from {self.device} move to {primary_device} to be compatible withDataParallel")
                     self.model = self.model.to(primary_device)
                     self.device = primary_device
                 
-                # 创建DataParallel，主设备使用cuda:0
+                # createDataParallel，Main device usecuda:0
                 self.model = torch.nn.DataParallel(
                     self.model, 
                     device_ids=list(range(torch.cuda.device_count())),
-                    output_device=primary_device  # DataParallel的主设备
+                    output_device=primary_device  # DataParallelmain device
                 )
                 self._is_parallel = True
-                print("DataParallel配置完成")
-                # 进行一次dummy forward pass来初始化DataParallel
-                print("正在进行DataParallel初始化（可能需要一些时间）...")
+                print("DataParallelConfiguration completed")
+                # do it oncedummy forward passto initializeDataParallel
+                print("ongoingDataParallelinitialization（may take some time）...")
                 dummy_user = torch.zeros(1, dtype=torch.long, device=self.device)
                 dummy_item = torch.ones(1, dtype=torch.long, device=self.device)
                 dummy_hist = torch.zeros(1, self.max_history_len, dtype=torch.long, device=self.device)
@@ -713,39 +713,39 @@ class DINRecommender:
                 dummy_history_cat_dist = torch.zeros(1, self.n_categories, dtype=torch.float32, device=self.device) if self.n_categories > 0 else None
                 with torch.no_grad():
                     _ = self.model(dummy_user, dummy_item, dummy_hist, dummy_category, dummy_history_cat_dist)
-                torch.cuda.synchronize()  # 等待GPU操作完成
-                print("DataParallel初始化完成，准备开始训练")
+                torch.cuda.synchronize()  # waitGPUOperation completed
+                print("DataParallelInitialization completed，Ready to start training")
             except Exception as e:
-                print(f"DataParallel初始化失败: {e}")
-                print(f"错误详情: {type(e).__name__}: {str(e)}")
-                print("回退到单GPU训练...")
-                # 确保模型回到单GPU模式
+                print(f"DataParallelInitialization failed: {e}")
+                print(f"Error details: {type(e).__name__}: {str(e)}")
+                print("Return to orderGPUtrain...")
+                # Make sure the model is back to singleGPUmodel
                 if hasattr(self.model, 'module'):
                     self.model = self.model.module
                 self._is_parallel = False
-                # 确保模型在正确的设备上
+                # Make sure the model is on the correct device
                 self.model = self.model.to(self.device)
-                print("已切换到单GPU模式")
+                print("Switched to singleGPUmodel")
 
-        # CoLLM使用weight_decay=1e-3（从配置文件看到）
-        print("正在初始化优化器...")
+        # CoLLMuseweight_decay=1e-3（Seen from the configuration file）
+        print("Initializing optimizer...")
         optimizer = optim.Adam(self.model.parameters(), lr=self.learning_rate, weight_decay=1e-3)
-        # 使用BCEWithLogitsLoss（在AMP下安全，且数值更稳定）
-        # 注意：模型现在返回logits而不是概率值
+        # useBCEWithLogitsLoss（existAMPLower safety，And the value is more stable）
+        # Notice：The model now returnslogitsrather than probability value
         criterion = nn.BCEWithLogitsLoss()
         
-        # 启用混合精度训练以加速（如果GPU支持）
+        # Enable mixed precision training to speed up（ifGPUsupport）
         use_amp = torch.cuda.is_available() and hasattr(torch.cuda, 'amp')
         if use_amp:
-            print("启用混合精度训练（AMP）以加速")
+            print("Enable mixed precision training（AMP）to accelerate")
             scaler = torch.cuda.amp.GradScaler()
         else:
             scaler = None
-        print("优化器初始化完成")
+        print("Optimizer initialization completed")
 
-        # 添加学习率调度器（修复假收敛问题）
-        # 问题：固定的warmup_steps=200对于20个epoch来说太小，导致学习率衰减过快
-        # 解决：根据总步数动态调整warmup，对于少量epoch使用线性衰减而不是cosine衰减
+        # Add learning rate scheduler（Fix false convergence issue）
+        # question：fixedwarmup_steps=200for20indivualepochtoo small，Causes the learning rate to decay too quickly
+        # solve：Dynamically adjust based on total number of stepswarmup，for small amountsepochUse linear falloff insteadcosineattenuation
         iters_per_epoch = len(train_loader)
         total_steps = self.n_epochs * iters_per_epoch
         
@@ -753,34 +753,34 @@ class DINRecommender:
         min_lr = 8e-5
         warmup_start_lr = 1e-5
         
-        # 对于20个epoch或更少，使用更保守的学习率调度
+        # for20indivualepochor less，Use a more conservative learning rate schedule
         if self.n_epochs <= 20:
-            # 使用总步数的5%作为warmup（最多2000步），确保有足够的warmup时间
+            # Use the total number of steps5%aswarmup（most2000step），Make sure there are enoughwarmuptime
             warmup_steps = min(int(total_steps * 0.05), 2000)
-            # 对于少量epoch，使用更小的最小学习率，或者保持更高的学习率
-            # min_lr = init_lr * 0.1  # 可选：只衰减到初始学习率的10%
+            # for small amountsepoch，Use a smaller minimum learning rate，Or keep the learning rate higher
+            # min_lr = init_lr * 0.1  # Optional：Only decays to the initial learning rate10%
         else:
-            # 对于更多epoch，使用原来的配置
+            # for moreepoch，Use original configuration
             warmup_steps = min(200, int(total_steps * 0.01))
         
-        print(f"训练配置:")
-        print(f"  - 总样本数: {len(train_dataset)}")
-        print(f"  - Batch大小: {self.batch_size}")
-        print(f"  - 每个epoch的batch数: {iters_per_epoch}")
-        print(f"  - 总epoch数: {self.n_epochs}")
-        print(f"  - 设备: {self.device}")
-        print(f"  - 数据并行: {'是' if self._is_parallel else '否'}")
+        print(f"training configuration:")
+        print(f"  - Total number of samples: {len(train_dataset)}")
+        print(f"  - Batchsize: {self.batch_size}")
+        print(f"  - eachepochofbatchnumber: {iters_per_epoch}")
+        print(f"  - totalepochnumber: {self.n_epochs}")
+        print(f"  - equipment: {self.device}")
+        print(f"  - data parallelism: {'yes' if self._is_parallel else 'no'}")
 
-        # 4. 训练循环
-        print("\n开始训练循环...")
+        # 4. training loop
+        print("\nStart training cycle...")
         self.model.train()
         for epoch in range(self.n_epochs):
             total_loss = 0.0
             n_batches = 0
             
-            print(f"\nEpoch {epoch + 1}/{self.n_epochs} 开始...")
+            print(f"\nEpoch {epoch + 1}/{self.n_epochs} start...")
 
-            # 使用tqdm显示进度条（可选，如果需要）
+            # usetqdmShow progress bar（Optional，if needed）
             try:
                 from tqdm import tqdm
                 use_tqdm = True
@@ -796,24 +796,24 @@ class DINRecommender:
                 batch_iterator = train_loader
             
             for batch_idx, batch in enumerate(batch_iterator):
-                # 计算当前步数
+                # Calculate the current number of steps
                 cur_step = epoch * iters_per_epoch + batch_idx
                 
-                # 更新学习率（修复假收敛：使用更保守的调度策略）
-                # 对于20个epoch，使用线性衰减而不是cosine衰减，或者使用更慢的衰减
-                if batch_idx % 5 == 0:  # 每5个batch更新一次学习率
+                # Update learning rate（Fix false convergence：Use a more conservative scheduling policy）
+                # for20indivualepoch，Use linear falloff insteadcosineattenuation，Or use a slower decay
+                if batch_idx % 5 == 0:  # Every5indivualbatchUpdate the learning rate once
                     if cur_step < warmup_steps:
-                        # Warmup阶段：线性增长
+                        # Warmupstage：linear growth
                         lr = warmup_start_lr + (init_lr - warmup_start_lr) * cur_step / max(warmup_steps, 1)
                     else:
-                        # 对于少量epoch，使用线性衰减而不是cosine衰减，保持更强的学习能力
+                        # for small amountsepoch，Use linear falloff insteadcosineattenuation，Maintain stronger learning ability
                         if self.n_epochs <= 20:
-                            # 线性衰减：从init_lr线性衰减到min_lr
+                            # Linear attenuation：frominit_lrlinearly decays tomin_lr
                             decay_steps = total_steps - warmup_steps
                             progress = (cur_step - warmup_steps) / max(decay_steps, 1)
                             lr = init_lr - (init_lr - min_lr) * progress
                         else:
-                            # 对于更多epoch，使用cosine衰减
+                            # for moreepoch，usecosineattenuation
                             decay_steps = total_steps - warmup_steps
                             progress = (cur_step - warmup_steps) / max(decay_steps, 1)
                             lr = (init_lr - min_lr) * 0.5 * (1.0 + math.cos(math.pi * progress)) + min_lr
@@ -821,19 +821,19 @@ class DINRecommender:
                     for param_group in optimizer.param_groups:
                         param_group['lr'] = lr
 
-                # 处理batch，支持有无类别信息和历史类别分布
+                # deal withbatch，Supports category information and historical category distribution
                 if len(batch) == 6:
-                    # 有类别信息和历史类别分布
+                    # There is category information and historical category distribution
                     user_ids, item_ids, labels, histories, category_ids, history_category_dist = batch
                     category_ids = category_ids.to(self.device, non_blocking=True)
                     history_category_dist = history_category_dist.to(self.device, non_blocking=True)
                 elif len(batch) == 5:
-                    # 有类别信息，但无历史类别分布
+                    # There is category information，But no historical category distribution
                     user_ids, item_ids, labels, histories, category_ids = batch
                     category_ids = category_ids.to(self.device, non_blocking=True)
                     history_category_dist = None
                 else:
-                    # 无类别信息
+                    # No category information
                     user_ids, item_ids, labels, histories = batch
                     category_ids = None
                     history_category_dist = None
@@ -843,29 +843,29 @@ class DINRecommender:
                 labels = labels.to(self.device, non_blocking=True)
                 histories = histories.to(self.device, non_blocking=True)
 
-                optimizer.zero_grad(set_to_none=True)  # 使用set_to_none=True以加速
+                optimizer.zero_grad(set_to_none=True)  # useset_to_none=Trueto accelerate
                 
-                # 使用混合精度训练
+                # Use mixed precision training
                 if use_amp and scaler is not None:
                     with torch.cuda.amp.autocast():
-                        # 模型输出logits（未经过sigmoid）
+                        # Model outputlogits（not passedsigmoid）
                         logits = self.model(user_ids, item_ids, histories, category_ids, history_category_dist)
                         loss = criterion(logits, labels)
                     
                     scaler.scale(loss).backward()
-                    # 梯度裁剪（可选，有助于稳定训练）
+                    # gradient crop（Optional，Helps stabilize training）
                     scaler.unscale_(optimizer)
-                    # 获取模型参数（考虑DataParallel）
+                    # Get model parameters（considerDataParallel）
                     model_params = self.model.module.parameters() if hasattr(self, '_is_parallel') and self._is_parallel else self.model.parameters()
                     torch.nn.utils.clip_grad_norm_(model_params, max_norm=1.0)
                     scaler.step(optimizer)
                     scaler.update()
                 else:
-                    # 模型输出logits（未经过sigmoid）
+                    # Model outputlogits（not passedsigmoid）
                     logits = self.model(user_ids, item_ids, histories, category_ids, history_category_dist)
                     loss = criterion(logits, labels)
                     loss.backward()
-                    # 梯度裁剪
+                    # gradient crop
                     model_params = self.model.module.parameters() if hasattr(self, '_is_parallel') and self._is_parallel else self.model.parameters()
                     torch.nn.utils.clip_grad_norm_(model_params, max_norm=1.0)
                     optimizer.step()
@@ -874,7 +874,7 @@ class DINRecommender:
                 total_loss += loss_value
                 n_batches += 1
                 
-                # 更新tqdm进度条信息（每10个batch更新一次，减少开销）
+                # renewtqdmProgress bar information（Every10indivualbatchUpdate once，Reduce overhead）
                 if use_tqdm and (batch_idx + 1) % 10 == 0:
                     avg_loss = total_loss / n_batches
                     current_lr = optimizer.param_groups[0]['lr']
@@ -883,7 +883,7 @@ class DINRecommender:
                         'lr': f'{current_lr:.2e}'
                     })
                 
-                # 每100个batch输出一次进度（减少打印开销，tqdm会自动更新）
+                # Every100indivualbatchOutput the progress once（Reduce printing overhead，tqdmwill be updated automatically）
                 if (batch_idx + 1) % 100 == 0 and not use_tqdm:
                     current_loss = total_loss / n_batches
                     current_lr = optimizer.param_groups[0]['lr']
@@ -892,31 +892,31 @@ class DINRecommender:
             avg_loss = total_loss / max(n_batches, 1)
             current_lr = optimizer.param_groups[0]['lr']
             
-            # 关闭tqdm进度条并显示最终信息
+            # closuretqdmprogress bar and display final information
             if use_tqdm:
                 batch_iterator.set_postfix({
                     'loss': f'{avg_loss:.4f}',
                     'lr': f'{current_lr:.2e}',
-                    'status': '完成'
+                    'status': 'Finish'
                 })
                 batch_iterator.close()
             
-            print(f"Epoch {epoch + 1}/{self.n_epochs} 完成, Loss: {avg_loss:.4f}, LR: {current_lr:.6f}")
+            print(f"Epoch {epoch + 1}/{self.n_epochs} Finish, Loss: {avg_loss:.4f}, LR: {current_lr:.6f}")
             
-            # 记录到TensorBoard
+            # recorded toTensorBoard
             if writer is not None:
                 writer.add_scalar('Train/Loss', avg_loss, epoch + 1)
                 writer.add_scalar('Train/LearningRate', current_lr, epoch + 1)
 
-        print("DIN 模型训练完成!")
+        print("DIN Model training completed!")
 
     def update_user_history(self, df: pd.DataFrame):
         """
-        更新用户历史序列，添加新数据中的正反馈（用于评估时包含验证集的正样本）。
-        按照时间顺序构建历史序列，与训练时的逻辑保持一致。
+        Update user history sequence，Add positive feedback in new data（Include positive samples from the validation set for evaluation）。
+        Build a historical sequence in chronological order，Keep consistent with the logic during training。
         
         Args:
-            df: DataFrame，需包含列 userId, movieId, label, Timestamp
+            df: DataFrame，Required to contain columns userId, movieId, label, Timestamp
         """
         if self.user_history is None:
             self.user_history = {}
@@ -924,50 +924,50 @@ class DINRecommender:
         if self.user_index_map is None or self.item_index_map is None:
             return
         
-        # 按用户和时间排序
+        # Sort by user and time
         df = df.sort_values(["userId", "Timestamp"])
         
         for uid, group in df.groupby("userId"):
-            # 尝试字符串和整数两种key
+            # Try both string and integerkey
             uid_str = str(uid)
             uid_int = uid
             
-            # 检查用户是否在映射中
+            # Check if user is in mapping
             if uid_str not in self.user_index_map and uid_int not in self.user_index_map:
                 continue
             
-            # 获取该用户当前的历史（如果存在）
+            # Get the user's current history（if exists）
             history = []
             if uid_str in self.user_history:
                 history = self.user_history[uid_str].copy()
             elif uid_int in self.user_history:
                 history = self.user_history[uid_int].copy()
             
-            # 按照时间顺序添加新数据中的正反馈
-            # 注意：如果item已经存在，应该移除旧位置并添加到末尾（表示最新的交互）
+            # Add positive feedback from new data in chronological order
+            # Notice：ifitemalready exists，The old position should be removed and added to the end（Represents the latest interaction）
             for _, row in group.iterrows():
                 if int(row["label"]) == 1:
                     item_id_str = str(row["movieId"])
                     i_idx = self.item_index_map.get(item_id_str, None)
                     if i_idx is not None:
-                        # 如果已经存在，先移除（保持时间顺序，最新的在最后）
+                        # if already exists，Remove first（keep chronological order，Newest at the end）
                         if i_idx in history:
                             history.remove(i_idx)
-                        # 添加到末尾（最新的在最后）
+                        # add to end（Newest at the end）
                         history.append(i_idx)
             
-            # 更新历史，只保留最后 max_history_len 个
-            # 使用字符串key（与user_index_map保持一致）
+            # Update history，Only keep the last max_history_len indivual
+            # use stringkey（anduser_index_mapBe consistent）
             self.user_history[str(uid)] = history[-self.max_history_len :]
 
     def _build_infer_history(self, user_id: int) -> np.ndarray:
         """
-        为给定用户构建推理时的历史序列（基于训练时统计到的正反馈历史）。
+        Historical sequence when building inference for a given user（Based on the positive feedback history collected during training）。
         """
         if self.user_history is None:
             return np.zeros((self.max_history_len,), dtype="int64")
 
-        # 尝试字符串和整数两种key
+        # Try both string and integerkey
         uid_str = str(user_id)
         uid_int = user_id
         
@@ -986,75 +986,75 @@ class DINRecommender:
     
     def _build_infer_history_category_dist(self, user_id) -> np.ndarray:
         """
-        构建推理时的用户历史类别分布
+        User history category distribution when building inference
         
         Args:
-            user_id: 用户ID
+            user_id: userID
             
         Returns:
-            category_dist: [n_categories] 归一化的类别分布向量
+            category_dist: [n_categories] Normalized class distribution vector
         """
         if self.n_categories == 0 or self.item_category_map is None:
             return None
         
-        # 获取用户历史（从训练时记录的user_history）
+        # Get user history（Recorded from traininguser_history）
         uid_str = str(user_id)
         uid_int = user_id
         history = self.user_history.get(uid_str) or self.user_history.get(uid_int, [])
         
         if len(history) == 0:
-            # 如果没有历史，使用均匀分布
+            # if there is no history，Use uniform distribution
             return np.ones(self.n_categories, dtype=np.float32) / self.n_categories
         
-        # 统计历史中各类别的数量
+        # Count the number of each category in history
         category_counts = np.zeros(self.n_categories, dtype=np.float32)
         for hist_item_idx in history:
-            # item_index_map的key是item_id，value是item_idx（从1开始）
-            # 需要反向查找item_id
-            # 尝试整数和字符串两种类型
+            # item_index_mapofkeyyesitem_id，valueyesitem_idx（from1start）
+            # Need reverse searchitem_id
+            # Try both integer and string types
             hist_item_id = self.index_item_map.get(hist_item_idx, None)
             if hist_item_id is None:
                 hist_item_id = self.index_item_map.get(str(hist_item_idx), None)
             if hist_item_id is not None:
-                # 尝试整数和字符串两种类型
+                # Try both integer and string types
                 hist_category_id = self.item_category_map.get(hist_item_id, None)
                 if hist_category_id is None:
                     hist_category_id = self.item_category_map.get(str(hist_item_id), None)
                 if hist_category_id is not None:
                     hist_cat_idx = self.category_index_map.get(hist_category_id, 0)
-                    if hist_cat_idx > 0:  # 0是padding，不计算
-                        # 类别索引从1开始，所以需要减1
+                    if hist_cat_idx > 0:  # 0yespadding，Don't count
+                        # category index from1start，So it needs to be reduced1
                         category_counts[hist_cat_idx - 1] += 1.0
         
-        # 归一化
+        # normalization
         total = category_counts.sum()
         if total > 0:
             category_dist = category_counts / total
         else:
-            # 如果没有有效类别，使用均匀分布
+            # If there is no valid category，Use uniform distribution
             category_dist = np.ones(self.n_categories, dtype=np.float32) / self.n_categories
         
         return category_dist
 
     def predict(self, user_id, item_id) -> float:
         """
-        预测用户点击该 item 的得分（返回概率值，与CoLLM对齐）
-        注意：返回的是经过sigmoid的概率值（0-1之间），用于AUC计算
+        Predict users to click on this item score（Return probability value，andCoLLMAlignment）
+        Notice：What is returned is the processsigmoidprobability value（0-1between），used forAUCcalculate
         """
         if self.model is None or self.user_index_map is None or self.item_index_map is None:
             return 0.0
 
-        # 尝试字符串和整数两种key
+        # Try both string and integerkey
         uid_str = str(user_id)
         uid_int = user_id
         
-        # 尝试字符串和整数两种类型查找物品
+        # Try both string and integer types to find items
         item_id_str = str(item_id)
         item_id_int = item_id
         
         if (uid_str not in self.user_index_map and uid_int not in self.user_index_map) or \
            (item_id_str not in self.item_index_map and item_id_int not in self.item_index_map):
-            # 冷启动用户或物品，返回0.0（概率）
+            # Cold start user or item，return0.0（Probability）
             return 0.0
 
         u_idx = self.user_index_map.get(uid_str) or self.user_index_map.get(uid_int)
@@ -1067,11 +1067,11 @@ class DINRecommender:
             hist_np.reshape(1, -1), dtype=torch.long, device=self.device
         )
 
-        # 获取类别信息（如果可用）
+        # Get category information（if available）
         category_tensor = None
         history_category_dist_tensor = None
         if self.n_categories > 0 and self.item_category_map is not None:
-            # 目标物品的类别（尝试整数和字符串两种类型）
+            # Category of target item（Try both integer and string types）
             category_id = self.item_category_map.get(item_id, None)
             if category_id is None:
                 category_id = self.item_category_map.get(str(item_id), None)
@@ -1081,7 +1081,7 @@ class DINRecommender:
                 cat_idx = 0
             category_tensor = torch.tensor([cat_idx], dtype=torch.long, device=self.device)
             
-            # 用户历史类别分布
+            # User history category distribution
             history_cat_dist = self._build_infer_history_category_dist(user_id)
             if history_cat_dist is not None:
                 history_category_dist_tensor = torch.tensor(
@@ -1090,7 +1090,7 @@ class DINRecommender:
         
         self.model.eval()
         with torch.no_grad():
-            # 模型返回logits，需要应用sigmoid得到概率值
+            # Model returnslogits，Need to applysigmoidget probability value
             logits = self.model(user_tensor, item_tensor, hist_tensor, category_tensor, history_category_dist_tensor)
             score = torch.sigmoid(logits).item()
 
@@ -1098,29 +1098,29 @@ class DINRecommender:
     
     def predict_batch(self, user_id: int, item_ids: list) -> np.ndarray:
         """
-        批量预测用户对多个物品的得分（优化版本，比逐个predict快10-100倍）
+        Predict user scores for multiple items in batches（Optimized version，Than one by onepredictquick10-100times）
         
         Args:
-            user_id: 用户ID
-            item_ids: 物品ID列表
+            user_id: userID
+            item_ids: thingIDlist
         
         Returns:
-            scores: 得分数组，与item_ids对应
+            scores: Score array，anditem_idscorrespond
         """
         if self.model is None or self.user_index_map is None or self.item_index_map is None:
             return np.zeros(len(item_ids), dtype=np.float32)
         
-        # 尝试字符串和整数两种key
+        # Try both string and integerkey
         uid_str = str(user_id)
         uid_int = user_id
         
         if uid_str not in self.user_index_map and uid_int not in self.user_index_map:
-            # 冷启动用户，返回全0
+            # cold start user，Return to all0
             return np.zeros(len(item_ids), dtype=np.float32)
         
         u_idx = self.user_index_map.get(uid_str) or self.user_index_map.get(uid_int)
         
-        # 过滤出在模型中的物品（支持字符串和整数类型）
+        # Filter out items in the model（Supports string and integer types）
         valid_item_ids = []
         valid_indices = []
         for i, item_id in enumerate(item_ids):
@@ -1132,7 +1132,7 @@ class DINRecommender:
         if len(valid_item_ids) == 0:
             return np.zeros(len(item_ids), dtype=np.float32)
         
-        # 构建批量tensor（支持字符串和整数类型）
+        # Build batchtensor（Supports string and integer types）
         item_indices = []
         for item_id in valid_item_ids:
             item_id_str = str(item_id)
@@ -1140,7 +1140,7 @@ class DINRecommender:
             item_indices.append(idx)
         item_tensor = torch.tensor(item_indices, dtype=torch.long, device=self.device)
         
-        # 用户tensor和历史tensor（批量复制）
+        # usertensorand historytensor（Batch copy）
         batch_size = len(valid_item_ids)
         user_tensor = torch.tensor([u_idx] * batch_size, dtype=torch.long, device=self.device)
         hist_np = self._build_infer_history(user_id)
@@ -1148,14 +1148,14 @@ class DINRecommender:
             hist_np.reshape(1, -1), dtype=torch.long, device=self.device
         ).repeat(batch_size, 1)
         
-        # 获取类别信息（如果可用）
+        # Get category information（if available）
         category_tensor = None
         history_category_dist_tensor = None
         if self.n_categories > 0 and self.item_category_map is not None:
-            # 目标物品的类别
+            # Category of target item
             category_indices = []
             for item_id in valid_item_ids:
-                # 尝试整数和字符串两种类型
+                # Try both integer and string types
                 category_id = self.item_category_map.get(item_id, None)
                 if category_id is None:
                     category_id = self.item_category_map.get(str(item_id), None)
@@ -1166,24 +1166,24 @@ class DINRecommender:
                 category_indices.append(cat_idx)
             category_tensor = torch.tensor(category_indices, dtype=torch.long, device=self.device)
             
-            # 用户历史类别分布（对所有物品都相同）
+            # User history category distribution（Same for all items）
             history_cat_dist = self._build_infer_history_category_dist(user_id)
             if history_cat_dist is not None:
                 history_category_dist_tensor = torch.tensor(
                     history_cat_dist.reshape(1, -1), dtype=torch.float32, device=self.device
                 ).repeat(batch_size, 1)
         
-        # 批量预测（确保模型在GPU上）
+        # Batch prediction（Make sure the model isGPUsuperior）
         self.model.eval()
         with torch.no_grad():
-            # 确保模型在正确的设备上
+            # Make sure the model is on the correct device
             if next(self.model.parameters()).device != self.device:
                 self.model = self.model.to(self.device)
             logits = self.model(user_tensor, item_tensor, hist_tensor, category_tensor, history_category_dist_tensor)
-            # 应用sigmoid得到概率值
+            # applicationsigmoidget probability value
             scores = torch.sigmoid(logits).cpu().numpy()
         
-        # 构建完整结果（包含冷启动物品的0分）
+        # Build the complete result（Contains cold start items0point）
         result = np.zeros(len(item_ids), dtype=np.float32)
         for i, idx in enumerate(valid_indices):
             result[idx] = float(scores[i])
@@ -1194,16 +1194,16 @@ class DINRecommender:
         self, user_id, n_recommendations: int = 5, exclude_rated: bool = True, user_ratings=None
     ):
         """
-        为用户推荐 Top-N 物品（按预测得分排序）。
+        Recommended for users Top-N thing（Sort by predicted score）。
         """
         if self.model is None or self.user_index_map is None:
             return []
-        # 尝试字符串和整数两种key
+        # Try both string and integerkey
         uid_str = str(user_id)
         uid_int = user_id
         
         if uid_str not in self.user_index_map and uid_int not in self.user_index_map:
-            print(f"警告: 用户 {user_id} 不在训练/映射集中")
+            print(f"warn: user {user_id} Not training/map concentration")
             return []
 
         u_idx = self.user_index_map.get(uid_str) or self.user_index_map.get(uid_int)
@@ -1214,7 +1214,7 @@ class DINRecommender:
             hist_np.reshape(1, -1), dtype=torch.long, device=self.device
         )
 
-        # 对所有物品打分
+        # Rate all items
         all_item_indices = np.arange(1, self.n_items + 1, dtype="int64")
         item_tensor = torch.tensor(
             all_item_indices, dtype=torch.long, device=self.device
@@ -1222,19 +1222,19 @@ class DINRecommender:
         user_batch = user_tensor.repeat(item_tensor.size(0))
         hist_batch = hist_tensor.repeat(item_tensor.size(0), 1)
         
-        # 获取类别信息（如果可用）
+        # Get category information（if available）
         category_batch = None
         history_category_dist_batch = None
         if self.n_categories > 0 and self.item_category_map is not None:
-            # 目标物品的类别
+            # Category of target item
             category_indices = []
             for item_idx in all_item_indices:
-                # 尝试整数和字符串两种类型
+                # Try both integer and string types
                 item_id = self.index_item_map.get(item_idx, None)
                 if item_id is None:
                     item_id = self.index_item_map.get(str(item_idx), None)
                 if item_id is not None:
-                    # 尝试整数和字符串两种类型
+                    # Try both integer and string types
                     category_id = self.item_category_map.get(item_id, None)
                     if category_id is None:
                         category_id = self.item_category_map.get(str(item_id), None)
@@ -1247,7 +1247,7 @@ class DINRecommender:
                 category_indices.append(cat_idx)
             category_batch = torch.tensor(category_indices, dtype=torch.long, device=self.device)
             
-            # 用户历史类别分布（对所有物品都相同）
+            # User history category distribution（Same for all items）
             history_cat_dist = self._build_infer_history_category_dist(user_id)
             if history_cat_dist is not None:
                 history_category_dist_batch = torch.tensor(
@@ -1256,21 +1256,21 @@ class DINRecommender:
 
         self.model.eval()
         with torch.no_grad():
-            # 模型返回logits，需要应用sigmoid得到概率值
+            # Model returnslogits，Need to applysigmoidget probability value
             logits = self.model(user_batch, item_tensor, hist_batch, category_batch, history_category_dist_batch)
             scores = torch.sigmoid(logits).cpu().numpy()
 
-        # 构建推荐列表（支持字符串和整数类型的键）
+        # Build a recommendation list（Supports string and integer type keys）
         recommendations = []
         for i_idx, score in zip(all_item_indices, scores):
-            # 尝试整数和字符串两种类型
+            # Try both integer and string types
             item_id = self.index_item_map.get(i_idx, None)
             if item_id is None:
                 item_id = self.index_item_map.get(str(i_idx), None)
             if item_id is not None:
                 recommendations.append((item_id, float(score)))
 
-        # 排除已评分物品
+        # Exclude rated items
         if exclude_rated and user_ratings is not None:
             rated_items = set(user_ratings["movieId"].values)
             recommendations = [(iid, s) for iid, s in recommendations if iid not in rated_items]
@@ -1288,29 +1288,29 @@ class DINRecommender:
         user_batch_size: int = 100,
     ) -> Dict:
         """
-        批量推荐：一次性为多个用户推荐物品（真正批量处理，大幅提升性能）
+        Batch recommendation：Recommend items to multiple users at once（True batch processing，Dramatically improve performance）
         
         Args:
-            user_ids: 用户ID列表
-            n_recommendations: 每个用户推荐的物品数量
-            exclude_rated_dict: {user_id: bool} 是否排除已评分物品
-            user_ratings_dict: {user_id: pd.DataFrame} 每个用户的历史评分DataFrame
-            item_chunk_size: 物品chunk大小（每次处理多少个物品）
-            user_batch_size: 用户batch大小（每次同时处理多少个用户，默认100）
+            user_ids: userIDlist
+            n_recommendations: Number of items recommended by each user
+            exclude_rated_dict: {user_id: bool} Whether to exclude rated items
+            user_ratings_dict: {user_id: pd.DataFrame} Historical ratings for each userDataFrame
+            item_chunk_size: thingchunksize（How many items are processed each time）
+            user_batch_size: userbatchsize（How many users can be processed simultaneously?，default100）
         
         Returns:
             recommendations_dict: {user_id: [(item_id, score), ...]}
         
         Note:
-            真正的批量推荐:
-            - 同时处理多个用户（user_batch_size个用户）
-            - 对物品分块处理（item_chunk_size个物品）
-            - 充分利用GPU并行计算，大幅提升性能
+            Real bulk recommendations:
+            - Handle multiple users simultaneously（user_batch_sizeusers）
+            - Process items in chunks（item_chunk_sizeitems）
+            - Make full use ofGPUparallel computing，Dramatically improve performance
         """
         if self.model is None or self.user_index_map is None:
             return {uid: [] for uid in user_ids}
 
-        # 过滤出在模型中的用户（支持字符串和整数类型）
+        # Filter out users in the model（Supports string and integer types）
         valid_user_ids: List = []
         valid_user_indices: List[int] = []
         for uid in user_ids:
@@ -1327,17 +1327,17 @@ class DINRecommender:
         if len(valid_user_ids) == 0:
             return {uid: [] for uid in user_ids}
 
-        # 所有物品索引（1..n_items），0 是 padding
+        # All items index（1..n_items），0 yes padding
         all_item_indices = np.arange(1, self.n_items + 1, dtype="int64")
         n_items = len(all_item_indices)
 
-        # 确保 chunk size 合理
+        # make sure chunk size Reasonable
         if item_chunk_size is None or item_chunk_size <= 0:
             item_chunk_size = min(2048, n_items)
         else:
             item_chunk_size = min(item_chunk_size, n_items)
         
-        # 确保用户batch size合理
+        # ensure userbatch sizeReasonable
         if user_batch_size is None or user_batch_size <= 0:
             user_batch_size = 100
         user_batch_size = min(user_batch_size, len(valid_user_ids))
@@ -1348,34 +1348,34 @@ class DINRecommender:
 
         recommendations_dict: Dict = {}
         
-        # 预先构建所有用户的历史序列
-        print(f"  准备用户历史序列...")
+        # Pre-construct historical sequences for all users
+        print(f"  Prepare user history sequence...")
         user_histories = {}
         for uid in valid_user_ids:
             user_histories[uid] = self._build_infer_history(uid)
         
-        # 计算总批次数
+        # Calculate the total number of batches
         n_user_batches = (len(valid_user_ids) + user_batch_size - 1) // user_batch_size
         n_item_chunks = (n_items + item_chunk_size - 1) // item_chunk_size
         total_operations = n_user_batches * n_item_chunks
         
-        # 尝试使用tqdm显示进度
+        # Try usingtqdmshow progress
         try:
             from tqdm import tqdm
             use_tqdm = True
             pbar = tqdm(
                 total=total_operations,
-                desc="批量推荐生成",
+                desc="Batch recommendation generation",
                 unit="batch",
                 ncols=100,
                 bar_format='{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]'
             )
         except ImportError:
             use_tqdm = False
-            print(f"  将处理 {n_user_batches} 批用户，每批 {n_item_chunks} 个物品chunks...")
+            print(f"  will handle {n_user_batches} batch of users，per batch {n_item_chunks} itemschunks...")
 
         with torch.no_grad():
-            # 按用户batch处理
+            # by userbatchdeal with
             for user_batch_start in range(0, len(valid_user_ids), user_batch_size):
                 user_batch_end = min(user_batch_start + user_batch_size, len(valid_user_ids))
                 batch_user_ids = valid_user_ids[user_batch_start:user_batch_end]
@@ -1383,10 +1383,10 @@ class DINRecommender:
                 
                 if use_tqdm:
                     pbar.set_postfix({
-                        '用户': f'{user_batch_start+1}-{user_batch_end}/{len(valid_user_ids)}'
+                        'user': f'{user_batch_start+1}-{user_batch_end}/{len(valid_user_ids)}'
                     })
                 
-                # 构建该batch所有用户的历史序列张量 [B, L]
+                # Build thebatchHistorical sequence tensor for all users [B, L]
                 batch_histories = []
                 for uid in batch_user_ids:
                     batch_histories.append(user_histories[uid])
@@ -1394,7 +1394,7 @@ class DINRecommender:
                     np.array(batch_histories), dtype=torch.long, device=self.device
                 )  # [B, L]
                 
-                # 为该batch的所有用户累积所有物品得分（分块计算）
+                # for thisbatchAll users of accumulate points for all items（Block calculation）
                 batch_user_scores = {uid: [] for uid in batch_user_ids}
                 
                 for item_start in range(0, n_items, item_chunk_size):
@@ -1408,7 +1408,7 @@ class DINRecommender:
                     n_items_chunk = item_tensor.size(0)
                     n_users_batch = len(batch_user_ids)
                     
-                    # 构建批量张量: [B*C, ...]
+                    # Build a batch of tensors: [B*C, ...]
                     user_tensor = torch.repeat_interleave(
                         torch.tensor(batch_user_indices, dtype=torch.long, device=self.device),
                         n_items_chunk
@@ -1420,17 +1420,17 @@ class DINRecommender:
                         n_items_chunk, dim=0
                     )  # [B*C, L]
                     
-                    # 获取类别信息（如果可用）
+                    # Get category information（if available）
                     category_tensor_expanded = None
                     if self.n_categories > 0 and self.item_category_map is not None:
                         category_indices_flat = []
                         for item_idx in chunk_item_indices:
-                            # 尝试整数和字符串两种类型
+                            # Try both integer and string types
                             item_id = self.index_item_map.get(item_idx, None)
                             if item_id is None:
                                 item_id = self.index_item_map.get(str(item_idx), None)
                             if item_id is not None:
-                                # 尝试整数和字符串两种类型
+                                # Try both integer and string types
                                 category_id = self.item_category_map.get(item_id, None)
                                 if category_id is None:
                                     category_id = self.item_category_map.get(str(item_id), None)
@@ -1440,38 +1440,38 @@ class DINRecommender:
                                     cat_idx = 0
                             else:
                                 cat_idx = 0
-                            # 为每个用户重复该物品的类别
+                            # Repeat the item's category for each user
                             category_indices_flat.extend([cat_idx] * n_users_batch)
                         category_tensor_expanded = torch.tensor(
                             category_indices_flat, dtype=torch.long, device=self.device
                         )  # [B*C]
                     
-                    # 批量前向传播
+                    # Batch forward propagation
                     logits = self.model(user_tensor, item_tensor_expanded, hist_tensor_expanded, category_tensor_expanded)
                     scores_chunk = torch.sigmoid(logits).detach().cpu().numpy()  # [B*C]
                     
-                    # 将得分分配到各个用户
+                    # Assign scores to individual users
                     scores_reshaped = scores_chunk.reshape(n_users_batch, n_items_chunk)
                     for i, uid in enumerate(batch_user_ids):
                         batch_user_scores[uid].extend(scores_reshaped[i].tolist())
                     
-                    # 更新进度条
+                    # Update progress bar
                     if use_tqdm:
                         pbar.update(1)
                 
-                # 为每个用户构建推荐列表
+                # Build a recommendation list for each user
                 for uid in batch_user_ids:
-                    # 构建 (item_id, score) 列表（支持字符串和整数类型的键）
+                    # build (item_id, score) list（Supports string and integer type keys）
                     recommendations = []
                     for i_idx, score in zip(all_item_indices, batch_user_scores[uid]):
-                        # 尝试整数和字符串两种类型
+                        # Try both integer and string types
                         item_id = self.index_item_map.get(i_idx, None)
                         if item_id is None:
                             item_id = self.index_item_map.get(str(i_idx), None)
                         if item_id is not None:
                             recommendations.append((item_id, float(score)))
 
-                    # 排除已评分物品（如果提供）
+                    # Exclude rated items（If provided）
                     exclude_rated = exclude_rated_dict.get(uid, True) if exclude_rated_dict else True
                     if exclude_rated and user_ratings_dict and uid in user_ratings_dict:
                         rated_items = set(user_ratings_dict[uid]["movieId"].values)
@@ -1479,15 +1479,15 @@ class DINRecommender:
                             (iid, s) for iid, s in recommendations if iid not in rated_items
                         ]
 
-                    # 排序并取 Top-N
+                    # Sort and take Top-N
                     recommendations.sort(key=lambda x: x[1], reverse=True)
                     recommendations_dict[uid] = recommendations[:n_recommendations]
         
-        # 关闭进度条
+        # Close progress bar
         if use_tqdm:
             pbar.close()
 
-        # 为不在模型中的用户返回空列表
+        # Returns an empty list for users not in the model
         for uid in user_ids:
             if uid not in recommendations_dict:
                 recommendations_dict[uid] = []
@@ -1496,7 +1496,7 @@ class DINRecommender:
 
     def evaluate(self, test_ratings: pd.DataFrame):
         """
-        兼容旧接口的评分预测 RMSE（这里不是 OOD 核心指标，只是保留）。
+        Rating prediction compatible with old interface RMSE（Not here OOD core indicators，just keep）。
         test_ratings: DataFrame with columns [userId, movieId, Rating]
         """
         preds = []
@@ -1507,19 +1507,19 @@ class DINRecommender:
             actuals.append(row["Rating"])
 
         rmse = np.sqrt(mean_squared_error(actuals, preds))
-        print(f"\nDIN 模型评估 - RMSE: {rmse:.4f}")
+        print(f"\nDIN Model evaluation - RMSE: {rmse:.4f}")
         return rmse
     
     def save(self, filepath: str, save_format: str = 'csv'):
         """
-        保存模型和所有相关状态
+        Save the model and all related state
         
         Args:
-            filepath: 保存路径（基础路径，会根据格式添加后缀）
-            save_format: 保存格式，'csv' 或 'pkl'
+            filepath: save path（base path，A suffix will be added based on the format）
+            save_format: save format，'csv' or 'pkl'
         """
         if self.model is None:
-            raise ValueError("模型尚未训练，无法保存")
+            raise ValueError("The model has not been trained yet，Unable to save")
         
         import os
         import pandas as pd
@@ -1529,18 +1529,18 @@ class DINRecommender:
         os.makedirs(base_dir, exist_ok=True)
         
         if save_format == 'csv':
-            # CSV格式：分别保存模型权重、配置和映射
-            # 1. 保存模型权重（.pt文件）
+            # CSVFormat：pointDon'tSave model weights、Configuration and mapping
+            # 1. Save model weights（.ptdocument）
             model_path = os.path.join(base_dir, f"{base_name}_model.pt")
-            # 如果使用了DataParallel，需要保存module.state_dict()
+            # If usedDataParallel，need to savemodule.state_dict()
             if hasattr(self, '_is_parallel') and self._is_parallel:
                 state_dict = self.model.module.state_dict()
             else:
                 state_dict = self.model.state_dict()
             torch.save(state_dict, model_path)
-            print(f"模型权重已保存到: {model_path}")
+            print(f"Model weights have been saved to: {model_path}")
             
-            # 2. 保存配置信息（CSV）
+            # 2. Save configuration information（CSV）
             config_path = os.path.join(base_dir, f"{base_name}_config.csv")
             config_df = pd.DataFrame([{
                 'n_users': self.n_users,
@@ -1553,9 +1553,9 @@ class DINRecommender:
                 'max_history_len': self.max_history_len,
             }])
             config_df.to_csv(config_path, index=False, encoding='utf-8-sig')
-            print(f"模型配置已保存到: {config_path}")
+            print(f"Model configuration saved to: {config_path}")
             
-            # 3. 保存用户映射（CSV）
+            # 3. Save user mapping（CSV）
             if self.user_index_map:
                 user_map_path = os.path.join(base_dir, f"{base_name}_user_map.csv")
                 user_map_df = pd.DataFrame([
@@ -1563,9 +1563,9 @@ class DINRecommender:
                     for uid, idx in self.user_index_map.items()
                 ])
                 user_map_df.to_csv(user_map_path, index=False, encoding='utf-8-sig')
-                print(f"用户映射已保存到: {user_map_path}")
+                print(f"User mapping saved to: {user_map_path}")
             
-            # 4. 保存物品映射（CSV）
+            # 4. Save item map（CSV）
             if self.item_index_map:
                 item_map_path = os.path.join(base_dir, f"{base_name}_item_map.csv")
                 item_map_df = pd.DataFrame([
@@ -1573,9 +1573,9 @@ class DINRecommender:
                     for iid, idx in self.item_index_map.items()
                 ])
                 item_map_df.to_csv(item_map_path, index=False, encoding='utf-8-sig')
-                print(f"物品映射已保存到: {item_map_path}")
+                print(f"Item map saved to: {item_map_path}")
             
-            # 5. 保存用户历史（CSV）
+            # 5. Save user history（CSV）
             if self.user_history:
                 history_path = os.path.join(base_dir, f"{base_name}_user_history.csv")
                 history_rows = []
@@ -1586,9 +1586,9 @@ class DINRecommender:
                     })
                 history_df = pd.DataFrame(history_rows)
                 history_df.to_csv(history_path, index=False, encoding='utf-8-sig')
-                print(f"用户历史已保存到: {history_path}")
+                print(f"User history has been saved to: {history_path}")
             
-            # 6. 保存类别映射（CSV）- 关键修复：确保类别映射被保存
+            # 6. Save category map（CSV）- critical fix：Make sure the category mapping is saved
             if self.item_category_map is not None and len(self.item_category_map) > 0:
                 category_map_path = os.path.join(base_dir, f"{base_name}_category_map.csv")
                 category_map_df = pd.DataFrame([
@@ -1596,21 +1596,21 @@ class DINRecommender:
                     for iid, cat_id in self.item_category_map.items()
                 ])
                 category_map_df.to_csv(category_map_path, index=False, encoding='utf-8-sig')
-                print(f"类别映射已保存到: {category_map_path} (包含 {len(self.item_category_map)} 个物品)")
+                print(f"Category mapping saved to: {category_map_path} (Include {len(self.item_category_map)} items)")
             elif self.n_categories > 0:
-                # 如果配置了类别特征但没有类别映射，发出警告
-                print(f"警告: 配置了类别特征 (n_categories={self.n_categories})，但 item_category_map 为空，未保存类别映射")
+                # If category features are configured but there is no category mapping，issue warning
+                print(f"warn: Configured category characteristics (n_categories={self.n_categories})，but item_category_map is empty，Category mapping not saved")
             
-            # 7. 更新配置中的 n_categories（如果之前没有保存）
+            # 7. Update configuration n_categories（If not saved before）
             if 'n_categories' not in config_df.columns:
                 config_df['n_categories'] = self.n_categories
                 config_df.to_csv(config_path, index=False, encoding='utf-8-sig')
-                print(f"已更新配置，添加 n_categories={self.n_categories}")
+                print(f"Configuration updated，Add to n_categories={self.n_categories}")
             
-            print(f"所有文件已保存到: {base_dir}")
+            print(f"All files have been saved to: {base_dir}")
             
         else:
-            # PKL格式（向后兼容）
+            # PKLFormat（backwards compatible）
             checkpoint = {
                 'model_state_dict': self.model.module.state_dict() if (hasattr(self, '_is_parallel') and self._is_parallel) else self.model.state_dict(),
                 'user_index_map': self.user_index_map,
@@ -1629,14 +1629,14 @@ class DINRecommender:
             }
             pkl_path = filepath if filepath.endswith('.pkl') else f"{filepath}.pkl"
             torch.save(checkpoint, pkl_path)
-            print(f"模型已保存到: {pkl_path}")
+            print(f"Model saved to: {pkl_path}")
     
     def load(self, filepath: str):
         """
-        加载模型和所有相关状态（支持CSV和PKL格式）
+        Load the model and all related state（supportCSVandPKLFormat）
         
         Args:
-            filepath: 加载路径（基础路径，会自动检测格式）
+            filepath: Load path（base path，Will automatically detect the format）
         """
         import os
         import pandas as pd
@@ -1644,30 +1644,30 @@ class DINRecommender:
         base_dir = os.path.dirname(filepath) if os.path.dirname(filepath) else '.'
         base_name = os.path.splitext(os.path.basename(filepath))[0]
         
-        # 检测保存格式：优先检测CSV格式
+        # Check save format：Prioritize detectionCSVFormat
         config_path = os.path.join(base_dir, f"{base_name}_config.csv")
         model_path = os.path.join(base_dir, f"{base_name}_model.pt")
         
         if os.path.exists(config_path) and os.path.exists(model_path):
-            # CSV格式加载
-            print(f"检测到CSV格式，从 {base_dir} 加载...")
+            # CSVformat loading
+            print(f"detectedCSVFormat，from {base_dir} load...")
             
-            # 1. 加载配置
+            # 1. Load configuration
             config_df = pd.read_csv(config_path)
             config = config_df.iloc[0]
-            # 先读取配置中的值（可能不准确）
+            # First read the value in the configuration（may not be accurate）
             config_embedding_dim = int(config['embedding_dim'])
-            self.hidden_units = eval(config['hidden_units'])  # 安全：来自我们自己的文件
+            self.hidden_units = eval(config['hidden_units'])  # Safety：from our own files
             self.learning_rate = float(config['learning_rate'])
             self.batch_size = int(config['batch_size'])
             self.n_epochs = int(config['n_epochs'])
             self.max_history_len = int(config['max_history_len'])
             self.n_users = int(config['n_users'])
             self.n_items = int(config['n_items'])
-            # 读取 n_categories（如果存在）
+            # read n_categories（if exists）
             self.n_categories = int(config.get('n_categories', 0)) if 'n_categories' in config else 0
             
-            # 2. 加载用户映射
+            # 2. Load user mapping
             user_map_path = os.path.join(base_dir, f"{base_name}_user_map.csv")
             if os.path.exists(user_map_path):
                 user_map_df = pd.read_csv(user_map_path)
@@ -1675,7 +1675,7 @@ class DINRecommender:
                                      for _, row in user_map_df.iterrows()}
                 self.index_user_map = {idx: uid for uid, idx in self.user_index_map.items()}
             
-            # 3. 加载物品映射
+            # 3. Load item map
             item_map_path = os.path.join(base_dir, f"{base_name}_item_map.csv")
             if os.path.exists(item_map_path):
                 item_map_df = pd.read_csv(item_map_path)
@@ -1683,7 +1683,7 @@ class DINRecommender:
                                      for _, row in item_map_df.iterrows()}
                 self.index_item_map = {idx: iid for iid, idx in self.item_index_map.items()}
             
-            # 4. 加载用户历史
+            # 4. Load user history
             history_path = os.path.join(base_dir, f"{base_name}_user_history.csv")
             if os.path.exists(history_path):
                 history_df = pd.read_csv(history_path)
@@ -1696,49 +1696,49 @@ class DINRecommender:
                     else:
                         self.user_history[uid] = []
             
-            # 5. 从检查点推断实际的模型参数
+            # 5. Infer actual model parameters from checkpoints
             state_dict = torch.load(model_path, map_location=self.device)
             
-            # 从 state_dict 推断是否使用了类别特征（必须先判断这个）
+            # from state_dict Infer whether categorical features are used（You must first judge this）
             has_category = 'category_embedding.weight' in state_dict
             
-            # 从 state_dict 推断实际的 embedding_dim
-            # 注意：user_embedding.weight.shape[1] 是 emb_dim（每份的维度），不是总 embedding_dim
+            # from state_dict infer actual embedding_dim
+            # Notice：user_embedding.weight.shape[1] yes emb_dim（Dimensions per serving），Not always embedding_dim
             if 'user_embedding.weight' in state_dict:
-                actual_emb_dim = state_dict['user_embedding.weight'].shape[1]  # 这是每份的维度
+                actual_emb_dim = state_dict['user_embedding.weight'].shape[1]  # These are the dimensions of each serving
                 
-                # 根据是否使用类别特征，计算总 embedding_dim
-                # 如果使用类别：embedding_dim = emb_dim * 4
-                # 如果不使用类别：embedding_dim = emb_dim * 3
+                # Depending on whether to use categorical features，Calculate the total embedding_dim
+                # If using categories：embedding_dim = emb_dim * 4
+                # If you don't use categories：embedding_dim = emb_dim * 3
                 if has_category:
                     inferred_embedding_dim = actual_emb_dim * 4
                 else:
                     inferred_embedding_dim = actual_emb_dim * 3
                 
-                # 如果推断的值与配置不一致，使用推断的值
+                # If the inferred value is inconsistent with the configuration，Use inferred values
                 if inferred_embedding_dim != config_embedding_dim:
-                    print(f"  警告: 配置中的 embedding_dim={config_embedding_dim} 与检查点不一致，使用检查点的值 {inferred_embedding_dim} (emb_dim={actual_emb_dim}, 使用类别={has_category})")
+                    print(f"  warn: in configuration embedding_dim={config_embedding_dim} inconsistent with checkpoint，Use checkpoint values {inferred_embedding_dim} (emb_dim={actual_emb_dim}, Usage categories={has_category})")
                     self.embedding_dim = inferred_embedding_dim
                 else:
                     self.embedding_dim = config_embedding_dim
             else:
                 self.embedding_dim = config_embedding_dim
             
-            # 从 state_dict 推断 n_categories
+            # from state_dict infer n_categories
             if has_category and self.n_categories == 0:
-                # 如果检查点有类别特征但配置中没有，尝试从 category_embedding 推断
+                # If the checkpoint has class characteristics but not in the configuration，try to start from category_embedding infer
                 if 'category_embedding.weight' in state_dict:
-                    # category_embedding 的维度是 n_categories + 1（包含padding）
+                    # category_embedding The dimensions are n_categories + 1（Includepadding）
                     cat_emb_size = state_dict['category_embedding.weight'].shape[0]
                     inferred_n_categories = cat_emb_size - 1
-                    print(f"  警告: 检查点包含类别特征，但配置中 n_categories=0，推断为 {inferred_n_categories}")
+                    print(f"  warn: Checkpoints contain categorical features，But in configuration n_categories=0，Inferred as {inferred_n_categories}")
                     self.n_categories = inferred_n_categories
             elif not has_category and self.n_categories > 0:
-                # 如果配置中有类别但检查点没有，使用配置的值（但模型不会使用类别）
-                print(f"  警告: 配置中 n_categories={self.n_categories}，但检查点不包含类别特征，将不使用类别特征")
+                # If there are categories in the configuration but not in the checkpoint，Use configured value（But the model won't use the categories）
+                print(f"  warn: Configuring n_categories={self.n_categories}，But the checkpoint does not contain categorical features，Category features will not be used")
                 self.n_categories = 0
             
-            # 6. 重建模型并加载权重
+            # 6. Rebuild the model and load the weights
             self.model = DINModel(
                 n_users=self.n_users,
                 n_items=self.n_items,
@@ -1748,45 +1748,45 @@ class DINRecommender:
                 n_categories=self.n_categories if has_category else 0
             ).to(self.device)
             
-            # 加载权重（使用 strict=False 以兼容部分不匹配的情况）
+            # Load weights（use strict=False to accommodate partial mismatches）
             try:
                 self.model.load_state_dict(state_dict, strict=True)
             except RuntimeError as e:
-                # 如果严格加载失败，尝试非严格加载（忽略不匹配的键）
-                print(f"  警告: 严格加载失败，尝试非严格加载: {e}")
+                # If strict loading fails，Try non-strict loading（Ignore unmatched keys）
+                print(f"  warn: Strict loading failed，Try non-strict loading: {e}")
                 missing_keys, unexpected_keys = self.model.load_state_dict(state_dict, strict=False)
                 if missing_keys:
-                    print(f"  缺失的键: {missing_keys}")
+                    print(f"  missing key: {missing_keys}")
                 if unexpected_keys:
-                    print(f"  意外的键: {unexpected_keys}")
+                    print(f"  unexpected key: {unexpected_keys}")
             
             self.model.eval()
             self._is_parallel = False
             
-            # 加载类别映射（如果使用了类别特征）
+            # Load class map（If categorical features are used）
             if self.n_categories > 0:
                 category_map_path = os.path.join(base_dir, f"{base_name}_category_map.csv")
                 if os.path.exists(category_map_path):
                     category_map_df = pd.read_csv(category_map_path)
                     self.item_category_map = {int(row['item_id']): int(row['category_id']) 
                                             for _, row in category_map_df.iterrows()}
-                    # 构建 category_index_map
+                    # build category_index_map
                     unique_categories = set(self.item_category_map.values())
                     self.category_index_map = {cat_id: idx + 1 for idx, cat_id in enumerate(sorted(unique_categories))}
-                    # 确保 n_categories 与实际类别数一致
+                    # make sure n_categories Consistent with the actual number of categories
                     if len(unique_categories) != self.n_categories:
-                        print(f"  警告: 配置中的 n_categories={self.n_categories} 与类别映射中的类别数 {len(unique_categories)} 不一致，使用实际类别数")
+                        print(f"  warn: in configuration n_categories={self.n_categories} with the number of categories in the category map {len(unique_categories)} inconsistent，Use actual number of categories")
                         self.n_categories = len(unique_categories)
                 else:
-                    print(f"  警告: 使用了类别特征但未找到类别映射文件 {category_map_path}")
+                    print(f"  warn: Category features were used but no category mapping file was found {category_map_path}")
             
-            print(f"模型已从 {base_dir} 加载（CSV格式）")
+            print(f"Model has been changed from {base_dir} load（CSVFormat）")
             
         else:
-            # PKL格式加载（向后兼容）
+            # PKLformat loading（backwards compatible）
             checkpoint = torch.load(filepath, map_location=self.device)
             
-            # 恢复配置参数
+            # Restore configuration parameters
             self.embedding_dim = checkpoint['embedding_dim']
             self.hidden_units = checkpoint['hidden_units']
             self.learning_rate = checkpoint['learning_rate']
@@ -1794,7 +1794,7 @@ class DINRecommender:
             self.n_epochs = checkpoint['n_epochs']
             self.max_history_len = checkpoint['max_history_len']
             
-            # 恢复映射
+            # restore mapping
             self.user_index_map = checkpoint['user_index_map']
             self.item_index_map = checkpoint['item_index_map']
             self.index_user_map = checkpoint['index_user_map']
@@ -1803,27 +1803,27 @@ class DINRecommender:
             self.n_users = checkpoint['n_users']
             self.n_items = checkpoint['n_items']
             
-            # 恢复类别映射（如果存在）- 关键修复：确保类别映射被加载
+            # Restore class mapping（if exists）- critical fix：Make sure the class map is loaded
             self.item_category_map = checkpoint.get('item_category_map', None)
             self.category_index_map = checkpoint.get('category_index_map', None)
             self.n_categories = checkpoint.get('n_categories', 0)
             
-            # 重建模型
+            # Rebuild model
             self.model = DINModel(
                 n_users=self.n_users,
                 n_items=self.n_items,
                 embedding_dim=self.embedding_dim,
                 hidden_units=self.hidden_units,
                 drop=0.2,
-                n_categories=self.n_categories  # 关键修复：传入类别数量
+                n_categories=self.n_categories  # critical fix：Number of categories passed in
             ).to(self.device)
             
-            # 加载模型权重
+            # Load model weights
             self.model.load_state_dict(checkpoint['model_state_dict'])
             self.model.eval()
             self._is_parallel = False
             
             if self.item_category_map is not None:
-                print(f"模型已从 {filepath} 加载（PKL格式），包含类别映射 ({len(self.item_category_map)} 个物品, {self.n_categories} 个类别）")
+                print(f"Model has been changed from {filepath} load（PKLFormat），Contains category mapping ({len(self.item_category_map)} items, {self.n_categories} categories）")
             else:
-                print(f"模型已从 {filepath} 加载（PKL格式）")
+                print(f"Model has been changed from {filepath} load（PKLFormat）")

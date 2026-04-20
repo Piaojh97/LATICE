@@ -1,5 +1,5 @@
 """
-物品推荐器：按照类别分布推荐物品
+Item recommender：Recommended items distributed by category
 """
 
 import pandas as pd
@@ -10,7 +10,7 @@ import random
 
 class ItemRecommender:
     """
-    物品推荐器：按照类别分布推荐物品
+    Item recommender：Recommended items distributed by category
     """
     
     def __init__(
@@ -20,18 +20,18 @@ class ItemRecommender:
         category_distribution: Optional[Dict[int, float]] = None
     ):
         """
-        初始化物品推荐器
+        Initialize item recommender
         
         Args:
-            items_df: 物品DataFrame，需包含pid列
-            item_to_category: 物品ID到类别的映射 {item_id: category_id}
-            category_distribution: 推荐的类别分布（{category_id: proportion}）
+            items_df: thingDataFrame，Need to includepidList
+            item_to_category: thingIDMapping to categories {item_id: category_id}
+            category_distribution: Recommended category distribution（{category_id: proportion}）
         """
         self.items_df = items_df
         self.item_to_category = item_to_category
         self.category_distribution = category_distribution or {}
         
-        # 按类别分组物品
+        # Group items by category
         self.items_by_category = {}
         for item_id, category_id in item_to_category.items():
             if category_id not in self.items_by_category:
@@ -46,29 +46,29 @@ class ItemRecommender:
         cumulative_watch_time: Optional[Dict[int, float]] = None
     ) -> List[Dict]:
         """
-        推荐物品
+        Recommended items
         
         Args:
-            n_items: 推荐物品数量
-            category_distribution: 类别分布（如果为None，使用初始化时的分布）
-            exclude_items: 要排除的物品ID列表
-            cumulative_watch_time: 累计观看时长 {category_id: watch_time}，用于计算累计占比约束
+            n_items: Recommended item quantity
+            category_distribution: Category distribution（if forNone，Use initialization distribution）
+            exclude_items: Items to excludeIDlist
+            cumulative_watch_time: Cumulative viewing time {category_id: watch_time}，Used to calculate cumulative proportion constraints
         
         Returns:
-            items: 推荐的物品列表，每个物品包含 {'item_id': item_id, 'category_id': category_id}
+            items: Recommended item list，Each item contains {'item_id': item_id, 'category_id': category_id}
         """
         if category_distribution is None:
             category_distribution = self.category_distribution
         
         if not category_distribution:
-            # 如果没有指定分布，均匀推荐
+            # If no distribution is specified，Evenly recommended
             return self._recommend_uniform(n_items, exclude_items)
         
-        # 根据类别分布推荐
+        # Recommendations based on category distribution
         exclude_set = set(exclude_items) if exclude_items else set()
         recommended_items = []
         
-        # 计算每个类别应该推荐的物品数
+        # Calculate the number of items that should be recommended for each category
         category_quotas = {}
         remaining_quota = n_items
         
@@ -78,30 +78,30 @@ class ItemRecommender:
             reverse=True
         )
         
-        # 应用多样性约束：根据累计观看占比动态调整单个类别的最大配额
-        # 基础最大配额比例
-        base_max_category_quota_ratio = 0.40  # 单个类别最多占40%（降低集中度）
+        # Apply diversity constraints：Dynamically adjust the maximum quota of a single category based on the cumulative viewing ratio
+        # Basic maximum quota ratio
+        base_max_category_quota_ratio = 0.40  # A single category accounts for the most40%（Reduce concentration）
         
-        # 如果有累计观看数据，根据累计占比动态调整
+        # If there is cumulative viewing data，Dynamically adjust based on cumulative proportion
         if cumulative_watch_time is not None and len(cumulative_watch_time) > 0:
             total_cumulative_time = sum(cumulative_watch_time.values())
             if total_cumulative_time > 0:
-                # 计算每个类别的累计占比
+                # Calculate the cumulative proportion of each category
                 cumulative_proportions = {
                     cat_id: watch_time / total_cumulative_time
                     for cat_id, watch_time in cumulative_watch_time.items()
                 }
                 
-                # 为每个类别动态计算最大配额比例
+                # Dynamically calculate maximum quota proportion for each category
                 dynamic_max_ratios = {}
                 for cat_id in category_distribution.keys():
                     cum_prop = cumulative_proportions.get(cat_id, 0.0)
                     
-                    # 根据累计占比动态调整：
-                    # - 累计占比 < 20%: 最大配额40%
-                    # - 累计占比 20-30%: 最大配额30%
-                    # - 累计占比 30-40%: 最大配额20%
-                    # - 累计占比 > 40%: 最大配额15%
+                    # Dynamically adjust based on cumulative proportion：
+                    # - Cumulative proportion < 20%: maximum quota40%
+                    # - Cumulative proportion 20-30%: maximum quota30%
+                    # - Cumulative proportion 30-40%: maximum quota20%
+                    # - Cumulative proportion > 40%: maximum quota15%
                     if cum_prop < 0.20:
                         dynamic_max_ratios[cat_id] = base_max_category_quota_ratio
                     elif cum_prop < 0.30:
@@ -111,25 +111,25 @@ class ItemRecommender:
                     else:
                         dynamic_max_ratios[cat_id] = 0.15
             else:
-                # 没有累计数据，使用基础值
+                # No cumulative data，Use base value
                 dynamic_max_ratios = {cat_id: base_max_category_quota_ratio 
                                      for cat_id in category_distribution.keys()}
         else:
-            # 没有累计数据，使用基础值
+            # No cumulative data，Use base value
             dynamic_max_ratios = {cat_id: base_max_category_quota_ratio 
                                  for cat_id in category_distribution.keys()}
         
-        # 为每个类别应用动态最大配额
+        # Apply dynamic maximum quotas per category
         for cat_id, proportion in sorted_categories:
             if remaining_quota <= 0:
                 break
             
-            # 获取该类别的动态最大配额比例
+            # Get the dynamic maximum quota ratio for this category
             max_ratio = dynamic_max_ratios.get(cat_id, base_max_category_quota_ratio)
             max_category_quota = max(1, int(n_items * max_ratio))
             
             quota = max(1, int(n_items * proportion))
-            quota = min(quota, remaining_quota, max_category_quota)  # 应用动态最大配额限制
+            quota = min(quota, remaining_quota, max_category_quota)  # Apply dynamic maximum quota limits
             category_quotas[cat_id] = quota
             remaining_quota -= quota
         
@@ -138,20 +138,20 @@ class ItemRecommender:
                 break
             
             quota = max(1, int(n_items * proportion))
-            quota = min(quota, remaining_quota, max_category_quota)  # 应用最大配额限制
+            quota = min(quota, remaining_quota, max_category_quota)  # Apply maximum quota limit
             category_quotas[cat_id] = quota
             remaining_quota -= quota
         
-        # 如果还有剩余配额，按比例分配给所有类别（而不是只给第一个）
+        # If there is any remaining quota，Prorated to all categories（instead of just giving the first）
         if remaining_quota > 0 and sorted_categories:
-            # 计算剩余权重总和
+            # Calculate the sum of remaining weights
             remaining_categories = [
                 (cat_id, prop) for cat_id, prop in sorted_categories
                 if cat_id not in category_quotas or category_quotas[cat_id] < dynamic_max_ratios.get(cat_id, base_max_category_quota_ratio) * n_items
             ]
             
             if remaining_categories:
-                # 按比例分配剩余配额
+                # Prorate remaining quota
                 remaining_total_prop = sum(prop for _, prop in remaining_categories)
                 for cat_id, prop in remaining_categories:
                     if remaining_quota <= 0:
@@ -164,7 +164,7 @@ class ItemRecommender:
                         category_quotas[cat_id] = category_quotas.get(cat_id, 0) + additional_quota
                         remaining_quota -= additional_quota
             
-            # 如果还有剩余，分配给第一个类别（但不超过动态最大配额）
+            # if there is any left，assigned to the first category（but does not exceed the dynamic maximum quota）
             if remaining_quota > 0 and sorted_categories:
                 first_cat = sorted_categories[0][0]
                 current_quota = category_quotas.get(first_cat, 0)
@@ -175,7 +175,7 @@ class ItemRecommender:
                     category_quotas[first_cat] = current_quota + additional
                     remaining_quota -= additional
         
-        # 从每个类别中随机选择物品
+        # Randomly select items from each category
         for cat_id, quota in category_quotas.items():
             if cat_id not in self.items_by_category:
                 continue
@@ -188,7 +188,7 @@ class ItemRecommender:
             if len(available_items) == 0:
                 continue
             
-            # 随机选择
+            # randomly selected
             selected = random.sample(
                 available_items,
                 min(quota, len(available_items))
@@ -200,7 +200,7 @@ class ItemRecommender:
                     'category_id': cat_id
                 })
         
-        # 如果还不够，随机补充
+        # if not enough，random supplement
         if len(recommended_items) < n_items:
             remaining = n_items - len(recommended_items)
             all_available = [
@@ -221,7 +221,7 @@ class ItemRecommender:
         return recommended_items[:n_items]
     
     def _recommend_uniform(self, n_items: int, exclude_items: Optional[List[int]]) -> List[Dict]:
-        """均匀推荐（当没有类别分布时）"""
+        """Evenly recommended（When there is no category distribution）"""
         exclude_set = set(exclude_items) if exclude_items else set()
         all_items = [
             item_id for item_id in self.item_to_category.keys()
@@ -244,15 +244,15 @@ class ItemRecommender:
     
     def get_item_duration(self, item: Dict) -> float:
         """
-        获取物品的观看时长（秒）
+        Get the viewing time of an item（Second）
         
         Args:
-            item: 物品信息
+            item: Item information
         
         Returns:
-            duration: 观看时长（秒），默认5分钟=300秒
+            duration: Watch time（Second），default5minute=300Second
         """
-        # 可以根据物品类型、类别等设置不同的时长
-        # 这里暂时返回固定值5分钟（300秒）
+        # Can be based on item type、Categories, etc. set different durations
+        # Here temporarily returns a fixed value5minute（300Second）
         return 300.0
 

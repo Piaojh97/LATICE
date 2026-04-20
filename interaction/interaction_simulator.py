@@ -1,5 +1,5 @@
 """
-交互模拟器：模拟推荐系统与用户之间的交互
+interactive simulator：Simulate the interaction between the recommendation system and the user
 """
 
 import pandas as pd
@@ -15,7 +15,7 @@ from interaction.item_recommender import ItemRecommender
 
 class InteractionSimulator:
     """
-    交互模拟器类：管理推荐系统和用户Agent之间的交互
+    Interactive simulator class：Manage recommendation systems and usersAgentinteraction between
     """
     
     def __init__(self, recommender, items_df: pd.DataFrame, 
@@ -23,47 +23,47 @@ class InteractionSimulator:
                  target_watch_time: float = 300.0,
                  training_data: Optional[List[Dict]] = None):
         """
-        初始化交互模拟器
+        Initialize the interactive simulator
         
         Args:
-            recommender: 训练好的推荐系统（DINRecommender）（不再使用，保留以兼容）
-            items_df: 物品DataFrame，需包含pid和level_1_id列
-            user_agents: 用户Agent列表
-            target_watch_time: 目标观看时长（分钟），默认300分钟（5小时）
-            training_data: 训练数据列表，用于训练CategoryDistributionRecommender
+            recommender: Well-trained recommendation system（DINRecommender）（no longer used，reserved for compatibility）
+            items_df: thingDataFrame，Need to includepidandlevel_1_idList
+            user_agents: userAgentlist
+            target_watch_time: Target watch time（minute），default300minute（5Hour）
+            training_data: Training data list，for trainingCategoryDistributionRecommender
         """
         self.recommender = recommender
         self.items_df = items_df
         self.user_agents = user_agents
         self.target_watch_time = target_watch_time
         
-        # 构建物品ID到类别的映射
+        # Build itemsIDMapping to categories
         self.item_to_category = self._build_item_category_map()
         
-        # 初始化类别分布推荐器
+        # Initialize the category distribution recommender
         self.category_recommender = CategoryDistributionRecommender(n_categories=35)
         if training_data:
             self.category_recommender.fit(training_data)
         
-        # 初始化物品推荐器（复用物品数据）
+        # Initialize item recommender（Reuse item data）
         self.item_recommender = ItemRecommender(
             items_df=items_df,
             item_to_category=self.item_to_category
         )
         
-        # 交互记录
+        # Interaction record
         self.interaction_records = []
     
     def _build_item_category_map(self) -> Dict[int, int]:
         """
-        构建物品ID到类别的映射
+        Build itemsIDMapping to categories
         
         Returns:
             {item_id: category_id}
         """
         item_to_category = {}
         
-        # 需要导入类别映射函数
+        # Need to import category mapping function
         import sys
         import os
         current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -80,12 +80,12 @@ class InteractionSimulator:
                     category_id = map_level1_to_sv3_category(level_1_id)
                     item_to_category[item_id] = category_id
                 else:
-                    # 如果没有level_1_id，使用默认映射
+                    # if notlevel_1_id，Use default mapping
                     category_id = (item_id % 35) + 1
                     item_to_category[item_id] = category_id
         except ImportError:
-            print("警告: 无法导入类别映射函数，使用默认映射")
-            # 使用默认映射：根据item_id模35+1得到类别（1-35）
+            print("warn: Unable to import category mapping function，Use default mapping")
+            # Use default mapping：according toitem_idmold35+1get category（1-35）
             for _, row in self.items_df.iterrows():
                 item_id = int(row['pid'])
                 category_id = (item_id % 35) + 1
@@ -95,31 +95,31 @@ class InteractionSimulator:
     
     def get_item_category(self, item_id: int) -> int:
         """
-        获取物品类别
+        Get item category
         
         Args:
-            item_id: 物品ID
+            item_id: thingID
         
         Returns:
-            类别ID
+            categoryID
         """
-        return self.item_to_category.get(item_id, 1)  # 默认类别1
+        return self.item_to_category.get(item_id, 1)  # Default category1
     
     def _get_user_category_preferences(self, user_agent) -> dict:
         """
-        获取用户的类别偏好分布（基于历史观看时长）
+        Get the user's category preference distribution（Based on historical viewing time）
         
         Args:
-            user_agent: 用户Agent
+            user_agent: userAgent
         
         Returns:
-            类别偏好字典 {category_id: preference_score}，已归一化到0-1
+            category preference dictionary {category_id: preference_score}，has been normalized to0-1
         """
         category_watch_time = {}
         total_watch_time = 0.0
         
-        # 统计历史观看时长（包括当前轮次）
-        # 注意：watched_items格式为 [(item_id, category, watch_time), ...]
+        # Statistics of historical viewing time（including current round）
+        # Notice：watched_itemsThe format is [(item_id, category, watch_time), ...]
         for item_tuple in user_agent.watched_items:
             if len(item_tuple) >= 3:
                 item_id, category, watch_time = item_tuple[0], item_tuple[1], item_tuple[2]
@@ -128,11 +128,11 @@ class InteractionSimulator:
                 category_watch_time[category] += watch_time
                 total_watch_time += watch_time
         
-        # 如果没有历史数据，返回空字典（表示无偏好）
+        # If there is no historical data，Returns an empty dictionary（Express no preference）
         if total_watch_time == 0:
             return {}
         
-        # 归一化到0-1
+        # normalized to0-1
         category_preferences = {
             cat: watch_time / total_watch_time 
             for cat, watch_time in category_watch_time.items()
@@ -142,30 +142,30 @@ class InteractionSimulator:
     
     def _identify_core_preference_categories(self, user_agent, n_core: int = 3) -> tuple:
         """
-        识别用户的核心偏好类别和探索类别（与 batch0 对齐）
+        Identify users’ core preference categories and exploration categories（and batch0 Alignment）
         
         Args:
-            user_agent: 用户Agent
-            n_core: 核心偏好类别数量（默认3个）
+            user_agent: userAgent
+            n_core: Number of core preference categories（default3indivual）
         
         Returns:
             (core_categories, exploration_categories): 
-            - core_categories: {category_id: preference_score} 核心偏好类别
-            - exploration_categories: {category_id: preference_score} 探索类别
+            - core_categories: {category_id: preference_score} core preference categories
+            - exploration_categories: {category_id: preference_score} Explore categories
         """
         category_preferences = self._get_user_category_preferences(user_agent)
         
         if len(category_preferences) == 0:
             return {}, {}
         
-        # 按偏好分数排序
+        # Sort by preference score
         sorted_categories = sorted(
             category_preferences.items(),
             key=lambda x: x[1],
             reverse=True
         )
         
-        # 核心偏好类别：Top N个，且占比累计超过70%的类别
+        # core preference categories：Top Nindivual，And the cumulative proportion exceeds70%category
         core_categories = {}
         cumulative_proportion = 0.0
         
@@ -176,7 +176,7 @@ class InteractionSimulator:
             else:
                 break
         
-        # 探索类别：其他所有类别
+        # Explore categories：All other categories
         exploration_categories = {
             cat_id: prop 
             for cat_id, prop in sorted_categories 
@@ -193,24 +193,24 @@ class InteractionSimulator:
                                                      n_core_categories: int = 3,
                                                      min_items_per_category: int = 3) -> list:
         """
-        根据类别多样性限制推荐列表，实现核心偏好+探索+随机的平衡策略
+        Limit recommendation list based on category diversity，Implement core preferences+explore+random balancing strategy
         
         Args:
-            recommendations: 推荐列表 [(item_id, score), ...]
-            user_agent: 用户Agent
-            core_ratio: 核心偏好类别占比（默认50%）
-            exploration_ratio: 探索类别占比（默认30%）
-            random_ratio: 随机类别占比（默认20%，会在_add_random_items中处理）
-            n_core_categories: 核心偏好类别数量（默认3个）
-            min_items_per_category: 每个类别最少推荐数量
+            recommendations: Recommended list [(item_id, score), ...]
+            user_agent: userAgent
+            core_ratio: Proportion of core preference categories（default50%）
+            exploration_ratio: Explore category share（default30%）
+            random_ratio: Random category proportion（default20%，will be in_add_random_itemsmedium processing）
+            n_core_categories: Number of core preference categories（default3indivual）
+            min_items_per_category: Minimum number of recommendations per category
         
         Returns:
-            限制后的推荐列表
+            Restricted recommendation list
         """
         if len(recommendations) == 0:
             return []
         
-        # 按类别分组推荐
+        # Recommendations grouped by category
         recommendations_by_category = {}
         for item_id, score in recommendations:
             category = self.get_item_category(item_id)
@@ -218,7 +218,7 @@ class InteractionSimulator:
                 recommendations_by_category[category] = []
             recommendations_by_category[category].append((item_id, score))
         
-        # 获取用户的核心偏好类别和探索类别
+        # Get the user's core preference categories and exploration categories
         core_categories, exploration_categories = self._identify_core_preference_categories(
             user_agent, n_core=n_core_categories
         )
@@ -226,7 +226,7 @@ class InteractionSimulator:
         total_items = len(recommendations)
         limited_recommendations = []
         
-        # 如果没有偏好历史（新用户），优先使用 persona 的类别分布
+        # If there is no preference history（new user），priority use persona Category distribution of
         if len(core_categories) == 0:
             persona = getattr(user_agent, "persona", None)
             if isinstance(persona, dict) and "content_preferences" in persona:
@@ -255,7 +255,7 @@ class InteractionSimulator:
                     except (ValueError, TypeError, KeyError):
                         pass
             
-            # 如果 persona 不可用，使用推荐分数排序的 Top 类别
+            # if persona Not available，Sorted using recommendation score Top category
             if len(core_categories) == 0 and len(recommendations_by_category) > 0:
                 category_max_scores = {
                     cat: max(s[1] for s in items)
@@ -275,11 +275,11 @@ class InteractionSimulator:
                         if cat not in core_categories
                     }
         
-        # 单个类别最大占比限制（40%）
+        # Maximum proportion limit for a single category（40%）
         max_category_quota_ratio = 0.40
         max_category_quota = max(1, int(total_items * max_category_quota_ratio))
         
-        # 1. 核心偏好类别：分配50%的推荐量（3个左右核心偏好类别）
+        # 1. core preference categories：distribute50%recommended amount（3core preference categories）
         n_core_items = int(total_items * core_ratio)
         if len(core_categories) > 0:
             total_core_preference = sum(core_categories.values())
@@ -299,7 +299,7 @@ class InteractionSimulator:
                     )
                     limited_recommendations.extend(items[:category_items])
         
-        # 2. 探索类别：分配30%的推荐量（5-10个探索类别）
+        # 2. Explore categories：distribute30%recommended amount（5-10exploration categories）
         n_exploration_items = int(total_items * exploration_ratio)
         if len(exploration_categories) > 0 and n_exploration_items > 0:
             n_exploration_categories = min(10, max(5, len(exploration_categories)))
@@ -325,7 +325,7 @@ class InteractionSimulator:
             exploration_items_pool.sort(key=lambda x: x[1], reverse=True)
             limited_recommendations.extend(exploration_items_pool[:n_exploration_items])
         
-        # 3. 如果还有剩余位置，从所有类别中补充（但受40%限制）
+        # 3. If there are still places left，Replenish from all categories（But accept40%limit）
         remaining_slots = total_items - len(limited_recommendations)
         if remaining_slots > 0:
             added_items = {item_id for item_id, _ in limited_recommendations}
@@ -350,7 +350,7 @@ class InteractionSimulator:
             all_remaining_items.sort(key=lambda x: x[1], reverse=True)
             limited_recommendations.extend(all_remaining_items[:remaining_slots])
         
-        # 最终检查：确保单个类别不超过40%
+        # final inspection：Ensure that a single category does not exceed40%
         final_category_counts = {}
         for item_id, _ in limited_recommendations:
             cat = self.get_item_category(item_id)
@@ -377,16 +377,16 @@ class InteractionSimulator:
         ratio_random: float = 0.2
     ) -> list:
         """
-        在推荐列表中添加随机物品（约80%偏好 + 20%随机），确保随机物品覆盖更多类别
-        （与 batch0 版本逻辑对齐）
+        Add random items to recommended list（about80%Preference + 20%random），Ensure random items cover more categories
+        （and batch0 Version logical alignment）
         
         Args:
-            recommendations: 当前推荐列表 [(item_id, score), ...]（按偏好推荐的80%）
-            all_watched_items: 已观看物品集合
-            ratio_random: 随机物品比例（默认0.2，即20%）
+            recommendations: Current recommendation list [(item_id, score), ...]（Recommended by preference80%）
+            all_watched_items: Viewed item collection
+            ratio_random: Random item ratio（default0.2，Right now20%）
         
         Returns:
-            添加随机物品后的推荐列表（80%偏好 + 20%随机）
+            Recommended list after adding random items（80%Preference + 20%random）
         """
         if len(recommendations) == 0:
             return []
@@ -455,13 +455,13 @@ class InteractionSimulator:
     
     def _get_user_watched_items_from_history(self, user_id: int) -> set:
         """
-        从推荐系统的用户历史中获取所有已观看的物品ID
+        Get all viewed items from user history of recommendation systemID
         
         Args:
-            user_id: 用户ID
+            user_id: userID
         
         Returns:
-            已观看物品ID的集合
+            Viewed itemsIDcollection of
         """
         watched_items = set()
         
@@ -469,10 +469,10 @@ class InteractionSimulator:
             user_id in self.recommender.user_history and
             self.recommender.index_item_map is not None):
             
-            # 获取用户的历史物品索引列表
+            # Get the user's historical item index list
             history_indices = self.recommender.user_history.get(user_id, [])
             
-            # 将物品索引转换为物品ID
+            # Convert item index to itemID
             for item_idx in history_indices:
                 if item_idx in self.recommender.index_item_map:
                     item_id = self.recommender.index_item_map[item_idx]
@@ -482,40 +482,40 @@ class InteractionSimulator:
     
     def _ensure_no_consecutive_same_category(self, recommendations, recent_categories, window_size=5):
         """
-        重排推荐列表，确保连续window_size个物品中避免同类内容重复出现
-        （与 batch0 版本逻辑对齐）
+        Rearrange recommended list，ensure continuitywindow_sizeAvoid duplication of similar content in items
+        （and batch0 Version logical alignment）
         
         Args:
-            recommendations: 推荐列表，格式为 [(item_id, score), ...]
-            recent_categories: 用户最近推荐的物品类别列表（最近window_size个）
-            window_size: 窗口大小，默认5
+            recommendations: Recommended list，The format is [(item_id, score), ...]
+            recent_categories: List of item categories recently recommended by users（recentwindow_sizeindivual）
+            window_size: window size，default5
         
         Returns:
-            重排后的推荐列表
+            Recommended list after rearrangement
         """
         if len(recommendations) == 0:
             return []
         
-        # 复制推荐列表，避免修改原列表
+        # Copy recommendation list，Avoid modifying the original list
         remaining_items = list(recommendations)
         reordered_recommendations = []
-        current_window_categories = list(recent_categories)  # 当前窗口的类别列表
+        current_window_categories = list(recent_categories)  # List of categories for the current window
         
         while len(remaining_items) > 0:
-            # 找到下一个可以添加的物品（不与当前窗口中的类别重复）
+            # Find the next item to add（Do not duplicate categories in the current window）
             found = False
             
-            # 首先尝试找到类别不重复的物品
+            # First try to find items with non-duplicate categories
             for i, (item_id, score) in enumerate(remaining_items):
                 item_category = self.get_item_category(item_id)
                 
-                # 检查当前窗口（最近window_size个）中是否已有该类别
+                # Check current window（recentwindow_sizeindivual）Does the category already exist in
                 if item_category not in current_window_categories:
-                    # 可以添加
+                    # can be added
                     reordered_recommendations.append((item_id, score))
                     remaining_items.pop(i)
                     
-                    # 更新窗口：添加新类别，移除最旧的类别
+                    # update window：Add new category，Remove oldest category
                     current_window_categories.append(item_category)
                     if len(current_window_categories) > window_size:
                         current_window_categories.pop(0)
@@ -523,16 +523,16 @@ class InteractionSimulator:
                     found = True
                     break
             
-            # 如果找不到不重复的类别，选择分数最高的物品（允许重复，但尽量保持多样性）
+            # If no unique categories are found，Choose the item with the highest score（Allow duplicates，But try to keep it diverse）
             if not found:
-                # 按分数排序，选择分数最高的
+                # Sort by score，Choose the one with the highest score
                 remaining_items.sort(key=lambda x: x[1], reverse=True)
                 item_id, score = remaining_items.pop(0)
                 item_category = self.get_item_category(item_id)
                 
                 reordered_recommendations.append((item_id, score))
                 
-                # 更新窗口
+                # update window
                 current_window_categories.append(item_category)
                 if len(current_window_categories) > window_size:
                     current_window_categories.pop(0)
@@ -551,31 +551,31 @@ class InteractionSimulator:
         random_ratio: float = 0.20
     ) -> List[Tuple[int, float]]:
         """
-        将 batch0 中的【类别多样性 + 随机探索 + 连续去重】逻辑统一封装，
-        对每个用户的推荐列表进行后处理。
-        （与 batch0 版本逻辑对齐）
+        Will batch0 in【category diversity + Random exploration + Continuous deduplication】Logic unified encapsulation，
+        Post-process each user’s recommendation list。
+        （and batch0 Version logical alignment）
         
         Args:
-            uid: 用户ID
-            raw_recommendations: 原始推荐列表 [(item_id, score), ...]
-            user_agent: 用户Agent
-            user_processed_items: 用户已处理的物品集合（本轮已处理）
-            user_recent_categories: 用户最近推荐的物品类别列表
-            core_ratio: 核心偏好类别占比（默认0.50）
-            exploration_ratio: 探索类别占比（默认0.30）
-            random_ratio: 随机类别占比（默认0.20）
+            uid: userID
+            raw_recommendations: Original recommendation list [(item_id, score), ...]
+            user_agent: userAgent
+            user_processed_items: Collection of items processed by the user（This round has been processed）
+            user_recent_categories: List of item categories recently recommended by users
+            core_ratio: Proportion of core preference categories（default0.50）
+            exploration_ratio: Explore category share（default0.30）
+            random_ratio: Random category proportion（default0.20）
         
         Returns:
-            后处理后的推荐列表
+            Post-processed recommendation list
         """
         if not raw_recommendations:
             return []
         
-        # 历史已观看（跨轮次） + 本轮已处理（观看或拒绝）
+        # History viewed（Across rounds） + This round has been processed（View or reject）
         historical_watched = self._get_user_watched_items_from_history(uid)
         all_watched_items = historical_watched | user_processed_items
         
-        # 1) 类别多样性约束
+        # 1) Category diversity constraints
         recommendations = self._limit_recommendations_by_category_diversity(
             raw_recommendations,
             user_agent=user_agent,
@@ -585,14 +585,14 @@ class InteractionSimulator:
             min_items_per_category=3
         )
         
-        # 2) 添加随机探索物品
+        # 2) Added random exploration items
         recommendations = self._add_random_items_to_recommendations(
             recommendations,
             all_watched_items=all_watched_items,
             ratio_random=random_ratio
         )
         
-        # 3) 限制连续5个推荐中同类重复
+        # 3) limit contiguous5Duplicates of the same type in recommendations
         recommendations = self._ensure_no_consecutive_same_category(
             recommendations,
             recent_categories=user_recent_categories,
@@ -605,33 +605,33 @@ class InteractionSimulator:
                             n_recommendations_per_round: int = 10,
                             max_rounds: int = 1000) -> List[Dict]:
         """
-        模拟单个用户的交互过程（直到达到目标观看时长）
-        使用Example项目的推荐逻辑：基于类别分布推荐
+        Simulate the interaction process of a single user（Until target watch time is reached）
+        useExampleProject recommendation logic：Recommendations based on category distribution
         
         Args:
-            user_agent: 用户Agent
-            n_recommendations_per_round: 每轮推荐的物品数量
-            max_rounds: 最大轮数（防止无限循环）
+            user_agent: userAgent
+            n_recommendations_per_round: Recommended number of items per round
+            max_rounds: Maximum number of rounds（Prevent infinite loops）
         
         Returns:
-            交互记录列表
+            Interaction record list
         """
         user_agent.reset_state()
         user_records = []
         
-        # 初始化累计观看时长（每个周期重新开始）
+        # Initialize cumulative viewing time（Each cycle starts again）
         accumulated = defaultdict(float)
-        current_total = 0.0  # 分钟
+        current_total = 0.0  # minute
         
-        # 获取推荐的类别分布（使用user_agent的历史数据）
-        target_duration_seconds = self.target_watch_time * 60  # 转换为秒
+        # Get recommended category distribution（useuser_agenthistorical data）
+        target_duration_seconds = self.target_watch_time * 60  # Convert to seconds
         category_distribution = self.category_recommender.recommend_category_distribution(
             user_agent.user_id,
             total_duration=target_duration_seconds,
-            user_agent=user_agent  # 传入user_agent以使用当前历史数据
+            user_agent=user_agent  # incominguser_agentto use current historical data
         )
         
-        # 创建临时推荐器，使用类别分布
+        # Create a temporary recommender，Use category distribution
         item_recommender = ItemRecommender(
             items_df=self.items_df,
             item_to_category=self.item_to_category,
@@ -641,37 +641,37 @@ class InteractionSimulator:
         excluded_items = []
         iteration = 0
         
-        # 持续推荐直到达到目标时长
+        # Continue to recommend until the target duration is reached
         while current_total < self.target_watch_time:
             iteration += 1
             if iteration % 100 == 0:
-                print(f"    已推荐 {iteration} 轮，当前累计时长: {current_total:.1f}/{self.target_watch_time:.1f}分钟")
+                print(f"    Recommended {iteration} wheel，Current accumulated time: {current_total:.1f}/{self.target_watch_time:.1f}minute")
             
-            # 推荐物品（传入累计观看时长用于多样性约束）
+            # Recommended items（Pass in the cumulative viewing time for diversity constraints）
             recommended_items = item_recommender.recommend_items(
                 n_items=n_recommendations_per_round,
                 exclude_items=excluded_items,
-                cumulative_watch_time=accumulated  # 传入累计观看时长
+                cumulative_watch_time=accumulated  # Pass in the cumulative viewing time
             )
             
             if len(recommended_items) == 0:
                 break
             
-            # 对每个推荐物品，用户决策
+            # for each recommended item，User decision
             for item in recommended_items:
                 item_id = item['item_id']
                 category_id = item['category_id']
                 
-                # 用户决策（使用decide_click方法）
+                # User decision（usedecide_clickmethod）
                 click = user_agent.decide_click(item_id, category_id)
                 
-                # 记录交互
+                # Record interaction
                 record = {
-                    'round': 1,  # 简化，不区分轮次
+                    'round': 1,  # simplify，No distinction between rounds
                     'user_id': user_agent.user_id,
                     'item_id': item_id,
                     'item_category': category_id,
-                    'predicted_score': 0.0,  # Example项目不使用预测分数
+                    'predicted_score': 0.0,  # ExampleProject does not use prediction scores
                     'watched': click,
                     'watch_time': 0.0,
                     'cumulative_watch_time': current_total,
@@ -680,91 +680,91 @@ class InteractionSimulator:
                 user_records.append(record)
                 
                 if click:
-                    # 如果点击，记录观看时长（默认5分钟）
-                    duration_minutes = 5.0  # 默认5分钟
+                    # If click，Record viewing time（default5minute）
+                    duration_minutes = 5.0  # default5minute
                     accumulated[category_id] += duration_minutes
                     current_total += duration_minutes
                     
-                    # 更新用户状态
+                    # Update user status
                     user_agent.total_watched_time += duration_minutes
-                    # 确保 item_id 是整数类型
+                    # make sure item_id is an integer type
                     item_id_int = int(item_id) if not isinstance(item_id, int) else item_id
                     user_agent.watched_items.append((item_id_int, category_id, duration_minutes))
                     user_agent.current_category_watch_time[category_id] = \
                         user_agent.current_category_watch_time.get(category_id, 0.0) + duration_minutes
                     
-                    # 更新记录
+                    # Update record
                     record['watch_time'] = duration_minutes
                     record['cumulative_watch_time'] = current_total
                     
-                    # 如果达到目标时长，停止
+                    # If the target duration is reached，stop
                     if current_total >= self.target_watch_time:
                         break
                 else:
-                    # 不点击，加入排除列表
+                    # No click，Add to exclusion list
                     excluded_items.append(item_id)
         
         return user_records
     
     def simulate_all_users(self, n_recommendations_per_round: int = 10) -> List[Dict]:
         """
-        模拟所有用户的交互过程
+        Simulate all user interactions
         
         Args:
-            n_recommendations_per_round: 每轮推荐的物品数量
+            n_recommendations_per_round: Recommended number of items per round
         
         Returns:
-            所有用户的交互记录列表
+            List of interaction records for all users
         """
         all_records = []
         
         for user_agent in self.user_agents:
-            print(f"正在模拟用户 {user_agent.user_id} 的交互...")
+            print(f"Impersonating user {user_agent.user_id} interaction...")
             user_records = self.simulate_single_user(
                 user_agent=user_agent,
                 n_recommendations_per_round=n_recommendations_per_round
             )
             all_records.extend(user_records)
             
-            # 打印用户交互摘要
+            # Print user interaction summary
             total_watch_time = user_agent.total_watched_time
             num_watched = len([r for r in user_records if r['watched']])
-            print(f"  用户 {user_agent.user_id}: 观看时长={total_watch_time:.2f}分钟, "
-                  f"观看物品数={num_watched}, 总交互数={len(user_records)}")
+            print(f"  user {user_agent.user_id}: Watch time={total_watch_time:.2f}minute, "
+                  f"Number of items viewed={num_watched}, Total interactions={len(user_records)}")
         
         self.interaction_records = all_records
         return all_records
     
     def save_interactions(self, output_path: str):
         """
-        保存交互记录到CSV文件
+        Save interaction records toCSVdocument
         
         Args:
-            output_path: 输出文件路径
+            output_path: Output file path
         """
         if len(self.interaction_records) == 0:
-            print("警告: 没有交互记录可保存")
+            print("warn: No interaction record to save")
             return
         
         df = pd.DataFrame(self.interaction_records)
         df.to_csv(output_path, index=False, encoding='utf-8-sig')
-        print(f"交互记录已保存到: {output_path}")
+        print(f"Interaction record saved to: {output_path}")
     
     def get_interaction_summary(self) -> Dict:
         """
-        获取交互摘要统计
+        Get interaction summary statistics
         
         Returns:
-            摘要统计字典
+            Summary Statistics Dictionary
         """
         if len(self.interaction_records) == 0:
             return {}
         
         df = pd.DataFrame(self.interaction_records)
         
-        # 转换为Python原生类型（避免JSON序列化错误）
+        # Convert toPythonprimitive type（avoidJSONserialization error）
         def convert_to_python_type(val):
-            """将numpy/pandas类型转换为Python原生类型"""
+            """Willnumpy/pandasType conversion toPythonprimitive type"""
             if pd.isna(val):
                 return None
             if isinstance(val, (np.integer, np.int64, np.int32)):
@@ -786,14 +786,14 @@ class InteractionSimulator:
             'avg_interactions_per_user': float(len(df) / df['user_id'].nunique()) if df['user_id'].nunique() > 0 else 0.0
         }
         
-        # 按用户统计
+        # Statistics by user
         user_stats = df.groupby('user_id').agg({
             'watched': ['sum', 'count'],
             'watch_time': 'sum'
         }).reset_index()
         user_stats.columns = ['user_id', 'watched_count', 'total_interactions', 'total_watch_time']
         
-        # 转换用户统计数据中的类型
+        # Convert types in user statistics
         user_stats_dict = user_stats.to_dict('records')
         for stat in user_stats_dict:
             for key, val in stat.items():

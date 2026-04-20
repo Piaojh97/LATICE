@@ -1,8 +1,5 @@
-"""
-Interaction模块：模拟推荐系统与用户交互
-"""
+"""Interaction package: simulate recommender–user interaction."""
 
 from .interaction_simulator import InteractionSimulator
 
 __all__ = ['InteractionSimulator']
-

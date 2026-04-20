@@ -1,5 +1,5 @@
 """
-增量训练模块：基于交互数据对DIN模型进行增量训练
+Incremental training module：Based on interactive data pairsDINModel incremental training
 """
 
 import pandas as pd
@@ -7,7 +7,7 @@ import os
 import sys
 from typing import Optional
 
-# 添加项目根目录到路径
+# Add project root directory to path
 current_dir = os.path.dirname(os.path.abspath(__file__))
 project_root = os.path.dirname(os.path.dirname(current_dir))
 sys.path.insert(0, project_root)
@@ -17,38 +17,38 @@ from algorithm.DIN import DINRecommender
 
 def prepare_training_data(interaction_records: list, save_path: Optional[str] = None) -> pd.DataFrame:
     """
-    将交互记录转换为DIN训练数据格式
+    Convert interaction records toDINTraining data format
     
     Args:
-        interaction_records: 交互记录列表，每个记录包含：
-            - user_id: 用户ID
-            - item_id: 物品ID
-            - watched: 是否观看
-            - watch_time: 观看时长
-            - timestamp: 时间戳
-        save_path: 可选，保存路径
+        interaction_records: Interaction record list，Each record contains：
+            - user_id: userID
+            - item_id: thingID
+            - watched: Watch or not
+            - watch_time: Watch time
+            - timestamp: Timestamp
+        save_path: Optional，save path
     
     Returns:
-        训练数据DataFrame，包含列: userId, movieId, label, Timestamp
+        training dataDataFrame，Contains columns: userId, movieId, label, Timestamp
     """
     training_data = []
     
     for record in interaction_records:
-        # 处理 timestamp：可能是数字、Timestamp 对象或字符串
+        # deal with timestamp：maybe a number、Timestamp object or string
         timestamp = record.get('timestamp', 0)
         if pd.isna(timestamp):
             timestamp = 0
         elif isinstance(timestamp, pd.Timestamp):
-            # 如果是 pandas Timestamp，转换为 Unix 时间戳
+            # in the case of pandas Timestamp，Convert to Unix Timestamp
             timestamp = int(timestamp.timestamp())
         else:
-            # 尝试转换为整数
+            # Try converting to integer
             try:
                 timestamp = int(float(timestamp))
             except (ValueError, TypeError):
                 timestamp = 0
         
-        # 判断是否观看：如果有 watch_time 且 > 0，或者有 watched/clicked 字段为 True
+        # Determine whether to watch：if there is watch_time and > 0，Or there is watched/clicked The fields are True
         watched = False
         if record.get('watch_time', 0) > 0:
             watched = True
@@ -58,29 +58,29 @@ def prepare_training_data(interaction_records: list, save_path: Optional[str] = 
         training_data.append({
             'userId': record['user_id'],
             'movieId': record['item_id'],
-            'label': 1 if watched else 0,  # 观看为正样本，不观看为负样本
+            'label': 1 if watched else 0,  # View as positive sample，Not watching is a negative sample
             'Timestamp': timestamp
         })
     
     df = pd.DataFrame(training_data)
     
-    # 如果没有数据，返回空DataFrame
+    # if no data，Return emptyDataFrame
     if len(df) == 0:
         return pd.DataFrame(columns=['userId', 'movieId', 'label', 'Timestamp'])
     
-    # 确保数据类型正确（避免 nullable Int64 类型导致的排序错误）
+    # Make sure the data type is correct（avoid nullable Int64 Sorting errors due to type）
     df['userId'] = df['userId'].astype('int64')
     df['movieId'] = df['movieId'].astype('int64')
     df['label'] = df['label'].astype('int64')
     df['Timestamp'] = df['Timestamp'].astype('int64')
     
-    # 按时间排序
+    # Sort by time
     df = df.sort_values('Timestamp').reset_index(drop=True)
     
-    # 如果指定了保存路径，保存数据
+    # If a save path is specified，save data
     if save_path:
         df.to_csv(save_path, index=False, encoding='utf-8-sig')
-        print(f"训练数据已保存到: {save_path}")
+        print(f"Training data has been saved to: {save_path}")
     
     return df
 
@@ -95,57 +95,57 @@ def incremental_train(recommender: DINRecommender,
                      reduce_params: bool = True,
                      model_output_dir: Optional[str] = None):
     """
-    对DIN模型进行增量训练
+    rightDINModel incremental training
     
     Args:
-        recommender: 已加载的DIN推荐器
-        interaction_records: 交互记录列表
-        embedding_dim: 新的embedding维度（如果为None则使用原模型的）
-        hidden_units: 新的hidden_units（如果为None则使用原模型的）
-        n_epochs: 训练轮数（增量训练可以使用较少轮数）
-        batch_size: 批次大小
-        learning_rate: 学习率（增量训练可以使用较小的学习率）
-        reduce_params: 是否减小模型参数以节省时间（减小embedding_dim和hidden_units）
+        recommender: loadedDINRecommender
+        interaction_records: Interaction record list
+        embedding_dim: newembeddingDimensions（if forNoneThen use the original model）
+        hidden_units: newhidden_units（if forNoneThen use the original model）
+        n_epochs: Number of training rounds（Incremental training can use fewer epochs）
+        batch_size: batch size
+        learning_rate: learning rate（Incremental training can use smaller learning rates）
+        reduce_params: Whether to reduce model parameters to save time（reduceembedding_dimandhidden_units）
     
     Returns:
-        训练后的推荐器
+        Recommender after training
     """
     print("="*80)
-    print("开始增量训练")
+    print("Start incremental training")
     print("="*80)
     
-    # 准备训练数据
-    print("\n准备训练数据...")
+    # Prepare training data
+    print("\nPrepare training data...")
     train_df = prepare_training_data(interaction_records)
-    print(f"训练数据: {len(train_df)} 条记录")
+    print(f"training data: {len(train_df)} records")
     
-    # 如果训练数据为空，跳过训练但返回原推荐器（保持可用）
+    # If the training data is empty，Skip training but return to original recommender（remain available）
     if len(train_df) == 0:
-        print("⚠️  警告: 训练数据为空，跳过增量训练，返回原推荐器")
+        print("⚠️  warn: Training data is empty，Skip incremental training，Return to original recommender")
         return recommender
     
-    print(f"正样本: {train_df['label'].sum()} 条")
-    print(f"负样本: {(train_df['label'] == 0).sum()} 条")
+    print(f"Positive sample: {train_df['label'].sum()} strip")
+    print(f"negative sample: {(train_df['label'] == 0).sum()} strip")
     
-    # 如果reduce_params为True，调整模型参数以节省时间
+    # ifreduce_paramsforTrue，Adjust model parameters to save time
     if reduce_params:
         if embedding_dim is None:
-            # 减小embedding维度（从192减到64或更小）
+            # reduceembeddingDimensions（from192reduced to64or smaller）
             original_dim = recommender.embedding_dim
-            embedding_dim = max(64, original_dim // 2)  # 减小到原来的1/2，至少64
-            print(f"减小embedding_dim: {original_dim} -> {embedding_dim}")
+            embedding_dim = max(64, original_dim // 2)  # reduce to original1/2，At least64
+            print(f"reduceembedding_dim: {original_dim} -> {embedding_dim}")
         
         if hidden_units is None:
-            # 减小hidden units
+            # reducehidden units
             original_hidden = recommender.hidden_units
-            hidden_units = [max(100, h // 2) for h in original_hidden]  # 减小到原来的一半，至少100
-            print(f"减小hidden_units: {original_hidden} -> {hidden_units}")
+            hidden_units = [max(100, h // 2) for h in original_hidden]  # reduced to half its original size，At least100
+            print(f"reducehidden_units: {original_hidden} -> {hidden_units}")
         
-        # 检查是否需要创建新模型（参数是否改变）
+        # Check if new model needs to be created（Whether the parameters have changed）
         if (embedding_dim != recommender.embedding_dim or 
             hidden_units != recommender.hidden_units):
-            # 创建新的推荐器（使用较小的参数）
-            print("\n创建新的推荐器（使用减小后的参数）...")
+            # Create a new recommender（Use smaller parameters）
+            print("\nCreate a new recommender（Use reduced parameters）...")
             new_recommender = DINRecommender(
                 embedding_dim=embedding_dim,
                 hidden_units=hidden_units,
@@ -156,7 +156,7 @@ def incremental_train(recommender: DINRecommender,
                 device=recommender.device
             )
             
-            # 使用原推荐器的映射（保持用户和物品映射一致）
+            # Use mapping from original recommender（Keep user and item mapping consistent）
             new_recommender.user_index_map = recommender.user_index_map.copy()
             new_recommender.item_index_map = recommender.item_index_map.copy()
             new_recommender.index_user_map = recommender.index_user_map.copy()
@@ -165,86 +165,86 @@ def incremental_train(recommender: DINRecommender,
             new_recommender.n_items = recommender.n_items
             new_recommender.user_history = recommender.user_history.copy()
             
-            # 复制类别映射（如果存在）
+            # Copy category mapping（if exists）
             if recommender.item_category_map is not None:
                 new_recommender.item_category_map = recommender.item_category_map.copy()
             if recommender.category_index_map is not None:
                 new_recommender.category_index_map = recommender.category_index_map.copy()
             new_recommender.n_categories = recommender.n_categories
             
-            # 构造完整的full_df，包含所有原始物品和用户
-            # 这是关键：确保映射包含所有物品，而不仅仅是这一轮交互的物品
-            print("\n构造完整的物品和用户映射...")
+            # Completely constructedfull_df，Contains all original items and users
+            # this is the key：Make sure the map contains all items，Not just the items in this round of interaction
+            print("\nConstruct complete item and user mappings...")
             
-            # 获取所有原始物品和用户ID
+            # Get all original items and usersID
             original_item_ids = set(recommender.item_index_map.keys())
             original_user_ids = set(recommender.user_index_map.keys())
             
-            # 获取新增的物品和用户（可能不存在）
+            # Get new items and users（may not exist）
             new_item_ids = set(train_df['movieId'].unique())
             new_user_ids = set(train_df['userId'].unique())
             
-            # 合并所有物品和用户ID
+            # Merge all items and usersID
             all_item_ids = original_item_ids | new_item_ids
             all_user_ids = original_user_ids | new_user_ids
             
-            # 构造full_df：为了_build_mappings能够识别所有物品和用户，
-            # 我们创建一个最小化的DataFrame，每个物品和用户至少出现一次
-            # 使用第一个用户作为"虚拟用户"来关联所有物品，避免笛卡尔积
+            # structurefull_df：for_build_mappingsAbility to identify all items and users，
+            # We create a minimalDataFrame，Each item and user appears at least once
+            # Use the first user as"virtual user"to associate all items，Avoid Cartesian product
             full_records = []
             if len(all_user_ids) > 0:
-                # 统一转换为字符串类型以便排序
+                # Uniform conversion to string type for sorting
                 all_user_ids_str = [str(uid) for uid in all_user_ids]
                 first_user_id = sorted(all_user_ids_str)[0]
                 for item_id in all_item_ids:
                     full_records.append({
                         'userId': first_user_id,
                         'movieId': item_id,
-                        'label': 0,  # 虚拟记录，标签不重要
+                        'label': 0,  # virtual record，Labels are not important
                         'Timestamp': 0
                     })
             
-            # 确保所有用户都出现（使用第一个物品作为"虚拟物品"）
+            # Make sure all users are present（Use the first item as"virtual items"）
             if len(all_item_ids) > 0:
-                # 统一转换为字符串类型以便排序
+                # Uniform conversion to string type for sorting
                 all_item_ids_str = [str(iid) for iid in all_item_ids]
                 first_item_id = sorted(all_item_ids_str)[0]
                 for user_id in all_user_ids:
                     full_records.append({
-                        'userId': str(user_id),  # 确保统一为字符串
+                        'userId': str(user_id),  # Make sure to unify as a string
                         'movieId': first_item_id,
                         'label': 0,
                         'Timestamp': 0
                     })
             
-            # 合并train_df和虚拟记录（train_df优先，包含真实的交互数据）
+            # mergetrain_dfand virtual recording（train_dfpriority，Contains real interaction data）
             full_df = pd.concat([
                 train_df,
                 pd.DataFrame(full_records)
             ], ignore_index=True).drop_duplicates(subset=['userId', 'movieId'], keep='first')
             
-            print(f"完整映射包含: {len(all_user_ids)} 个用户, {len(all_item_ids)} 个物品")
+            print(f"The complete mapping contains: {len(all_user_ids)} users, {len(all_item_ids)} items")
             
-            # 从头训练
-            print("使用减小后的参数从头训练...")
+            # Train from scratch
+            print("Train from scratch using reduced parameters...")
             
-            # 获取类别映射（从原推荐器中复制，如果不存在则尝试从保存的文件加载）
+            # Get category map（Copied from original recommender，If it does not exist try loading from a saved file）
             item_category_map = recommender.item_category_map.copy() if recommender.item_category_map is not None else None
             
-            # 关键修复：如果item_category_map为None，尝试从最近保存的模型文件中加载
+            # critical fix：ifitem_category_mapforNone，Try loading from a recently saved model file
             if item_category_map is None or len(item_category_map) == 0:
                 category_map_file = None
                 
-                # 优先从指定的模型输出目录查找
+                # Search first from the specified model output directory
                 if model_output_dir:
-                    # 查找指定目录下的round_*_model_category_map.csv
+                    # Find in the specified directoryround_*_model_category_map.csv
                     for round_num in range(10, 0, -1):
                         potential_file = os.path.join(model_output_dir, f"round_{round_num}_model_category_map.csv")
                         if os.path.exists(potential_file):
                             category_map_file = potential_file
                             break
                 
-                # 如果没找到，尝试从interaction_results目录查找（向后兼容）
+                # if not found，try to start frominteraction_resultsDirectory lookup（backwards compatible）
                 if not category_map_file:
                     current_dir = os.getcwd()
                     for round_num in range(10, 0, -1):
@@ -253,12 +253,12 @@ def incremental_train(recommender: DINRecommender,
                             category_map_file = potential_file
                             break
                 
-                # 如果还没找到，尝试从当前工作目录查找baseline目录
+                # If you haven't found it yet，Try to find from current working directorybaselineTable of contents
                 if not category_map_file:
                     current_dir = os.getcwd()
                     baseline_dir = os.path.join(current_dir, "baseline", "Agent4Rec")
                     if os.path.exists(baseline_dir):
-                        # 查找baseline目录下所有simulation_*目录
+                        # FindbaselineAll in the directorysimulation_*Table of contents
                         for sim_dir in sorted(os.listdir(baseline_dir), reverse=True):
                             sim_path = os.path.join(baseline_dir, sim_dir)
                             if os.path.isdir(sim_path) and sim_dir.startswith("simulation_"):
@@ -275,17 +275,17 @@ def incremental_train(recommender: DINRecommender,
                         category_map_df = pd.read_csv(category_map_file)
                         item_category_map = {int(row['item_id']): int(row['category_id']) 
                                             for _, row in category_map_df.iterrows()}
-                        print(f"从文件加载类别映射: {category_map_file} (包含 {len(item_category_map)} 个物品)")
+                        print(f"Load category mapping from file: {category_map_file} (Include {len(item_category_map)} items)")
                     except Exception as e:
-                        print(f"警告: 无法从文件加载类别映射 {category_map_file}: {e}")
+                        print(f"warn: Unable to load category map from file {category_map_file}: {e}")
                         item_category_map = None
             
             if item_category_map:
-                print(f"使用类别特征: {len(set(item_category_map.values()))} 个类别")
+                print(f"Use categorical features: {len(set(item_category_map.values()))} categories")
             else:
-                print("警告: 未找到类别映射，增量训练将不使用类别特征")
+                print("warn: Category map not found，Incremental training will not use categorical features")
             
-            # 检查fit方法是否支持use_multigpu参数
+            # examinefitDoes the method supportuse_multigpuparameter
             import inspect
             sig = inspect.signature(new_recommender.fit)
             if 'use_multigpu' in sig.parameters:
@@ -295,11 +295,11 @@ def incremental_train(recommender: DINRecommender,
             
             return new_recommender
         else:
-            # 参数未改变，直接增量训练
-            print("\n参数未改变，使用原模型进行增量训练...")
+            # Parameters unchanged，direct incremental training
+            print("\nParameters unchanged，Use the original model for incremental training...")
             
-            # 构造完整的full_df，保持所有物品映射
-            print("构造完整的物品和用户映射...")
+            # Completely constructedfull_df，Keep all items mapped
+            print("Construct complete item and user mappings...")
             original_item_ids = set(recommender.item_index_map.keys())
             original_user_ids = set(recommender.user_index_map.keys())
             new_item_ids = set(train_df['movieId'].unique())
@@ -307,10 +307,10 @@ def incremental_train(recommender: DINRecommender,
             all_item_ids = original_item_ids | new_item_ids
             all_user_ids = original_user_ids | new_user_ids
             
-            # 构造full_df：最小化方式，避免笛卡尔积
+            # structurefull_df：minimize mode，Avoid Cartesian product
             full_records = []
             if len(all_user_ids) > 0:
-                # 统一转换为字符串类型以便排序
+                # Uniform conversion to string type for sorting
                 all_user_ids_str = [str(uid) for uid in all_user_ids]
                 first_user_id = sorted(all_user_ids_str)[0]
                 for item_id in all_item_ids:
@@ -321,12 +321,12 @@ def incremental_train(recommender: DINRecommender,
                         'Timestamp': 0
                     })
             if len(all_item_ids) > 0:
-                # 统一转换为字符串类型以便排序
+                # Uniform conversion to string type for sorting
                 all_item_ids_str = [str(iid) for iid in all_item_ids]
                 first_item_id = sorted(all_item_ids_str)[0]
                 for user_id in all_user_ids:
                     full_records.append({
-                        'userId': str(user_id),  # 确保统一为字符串
+                        'userId': str(user_id),  # Make sure to unify as a string
                         'movieId': first_item_id,
                         'label': 0,
                         'Timestamp': 0
@@ -337,20 +337,20 @@ def incremental_train(recommender: DINRecommender,
                 pd.DataFrame(full_records)
             ], ignore_index=True).drop_duplicates(subset=['userId', 'movieId'], keep='first')
             
-            print(f"完整映射包含: {len(all_user_ids)} 个用户, {len(all_item_ids)} 个物品")
+            print(f"The complete mapping contains: {len(all_user_ids)} users, {len(all_item_ids)} items")
             
             recommender.learning_rate = learning_rate
             recommender.batch_size = batch_size
             recommender.n_epochs = n_epochs
             
-            # 获取类别映射（从推荐器中获取，如果不存在则尝试从保存的文件加载）
+            # Get category map（Get from recommender，If it does not exist try loading from a saved file）
             item_category_map = recommender.item_category_map.copy() if recommender.item_category_map is not None else None
             
-            # 关键修复：如果item_category_map为None，尝试从最近保存的模型文件中加载
+            # critical fix：ifitem_category_mapforNone，Try loading from a recently saved model file
             if item_category_map is None or len(item_category_map) == 0:
                 category_map_file = None
                 
-                # 优先从指定的模型输出目录查找
+                # Search first from the specified model output directory
                 if model_output_dir:
                     for round_num in range(10, 0, -1):
                         potential_file = os.path.join(model_output_dir, f"round_{round_num}_model_category_map.csv")
@@ -358,7 +358,7 @@ def incremental_train(recommender: DINRecommender,
                             category_map_file = potential_file
                             break
                 
-                # 如果没找到，尝试从interaction_results目录查找（向后兼容）
+                # if not found，try to start frominteraction_resultsDirectory lookup（backwards compatible）
                 if not category_map_file:
                     current_dir = os.getcwd()
                     for round_num in range(10, 0, -1):
@@ -367,7 +367,7 @@ def incremental_train(recommender: DINRecommender,
                             category_map_file = potential_file
                             break
                 
-                # 如果还没找到，尝试从当前工作目录查找baseline目录
+                # If you haven't found it yet，Try to find from current working directorybaselineTable of contents
                 if not category_map_file:
                     current_dir = os.getcwd()
                     baseline_dir = os.path.join(current_dir, "baseline", "Agent4Rec")
@@ -388,17 +388,17 @@ def incremental_train(recommender: DINRecommender,
                         category_map_df = pd.read_csv(category_map_file)
                         item_category_map = {int(row['item_id']): int(row['category_id']) 
                                             for _, row in category_map_df.iterrows()}
-                        print(f"从文件加载类别映射: {category_map_file} (包含 {len(item_category_map)} 个物品)")
+                        print(f"Load category mapping from file: {category_map_file} (Include {len(item_category_map)} items)")
                     except Exception as e:
-                        print(f"警告: 无法从文件加载类别映射 {category_map_file}: {e}")
+                        print(f"warn: Unable to load category map from file {category_map_file}: {e}")
                         item_category_map = None
             
             if item_category_map:
-                print(f"使用类别特征: {len(set(item_category_map.values()))} 个类别")
+                print(f"Use categorical features: {len(set(item_category_map.values()))} categories")
             else:
-                print("警告: 未找到类别映射，增量训练将不使用类别特征")
+                print("warn: Category map not found，Incremental training will not use categorical features")
             
-            # 检查fit方法是否支持use_multigpu参数
+            # examinefitDoes the method supportuse_multigpuparameter
             import inspect
             sig = inspect.signature(recommender.fit)
             if 'use_multigpu' in sig.parameters:
@@ -407,11 +407,11 @@ def incremental_train(recommender: DINRecommender,
                 recommender.fit(train_df, full_df=full_df, item_category_map=item_category_map)
             return recommender
     else:
-        # 不减小参数，直接增量训练
-        print("\n使用原模型参数进行增量训练...")
+        # Do not reduce parameters，direct incremental training
+        print("\nUse original model parameters for incremental training...")
         
-        # 构造完整的full_df，保持所有物品映射
-        print("构造完整的物品和用户映射...")
+        # Completely constructedfull_df，Keep all items mapped
+        print("Construct complete item and user mappings...")
         original_item_ids = set(recommender.item_index_map.keys())
         original_user_ids = set(recommender.user_index_map.keys())
         new_item_ids = set(train_df['movieId'].unique())
@@ -419,12 +419,12 @@ def incremental_train(recommender: DINRecommender,
         all_item_ids = original_item_ids | new_item_ids
         all_user_ids = original_user_ids | new_user_ids
         
-        # 构造full_df
+        # structurefull_df
         full_records = []
         for item_id in all_item_ids:
             for user_id in all_user_ids:
                 full_records.append({
-                    'userId': str(user_id),  # 确保统一为字符串
+                    'userId': str(user_id),  # Make sure to unify as a string
                     'movieId': item_id,
                     'label': 0,
                     'Timestamp': 0
@@ -435,20 +435,20 @@ def incremental_train(recommender: DINRecommender,
             pd.DataFrame(full_records)
         ], ignore_index=True).drop_duplicates(subset=['userId', 'movieId'], keep='first')
         
-        print(f"完整映射包含: {len(all_user_ids)} 个用户, {len(all_item_ids)} 个物品")
+        print(f"The complete mapping contains: {len(all_user_ids)} users, {len(all_item_ids)} items")
         
         recommender.learning_rate = learning_rate
         recommender.batch_size = batch_size
         recommender.n_epochs = n_epochs
         
-        # 获取类别映射（从推荐器中获取，如果不存在则尝试从保存的文件加载）
+        # Get category map（Get from recommender，If it does not exist try loading from a saved file）
         item_category_map = recommender.item_category_map.copy() if recommender.item_category_map is not None else None
         
-        # 关键修复：如果item_category_map为None，尝试从最近保存的模型文件中加载
+        # critical fix：ifitem_category_mapforNone，Try loading from a recently saved model file
         if item_category_map is None or len(item_category_map) == 0:
             category_map_file = None
             
-            # 优先从指定的模型输出目录查找
+            # Search first from the specified model output directory
             if model_output_dir:
                 for round_num in range(10, 0, -1):
                     potential_file = os.path.join(model_output_dir, f"round_{round_num}_model_category_map.csv")
@@ -456,7 +456,7 @@ def incremental_train(recommender: DINRecommender,
                         category_map_file = potential_file
                         break
             
-            # 如果没找到，尝试从interaction_results目录查找（向后兼容）
+            # if not found，try to start frominteraction_resultsDirectory lookup（backwards compatible）
             if not category_map_file:
                 current_dir = os.getcwd()
                 for round_num in range(10, 0, -1):
@@ -465,7 +465,7 @@ def incremental_train(recommender: DINRecommender,
                         category_map_file = potential_file
                         break
             
-            # 如果还没找到，尝试从当前工作目录查找baseline目录
+            # If you haven't found it yet，Try to find from current working directorybaselineTable of contents
             if not category_map_file:
                 current_dir = os.getcwd()
                 baseline_dir = os.path.join(current_dir, "baseline", "Agent4Rec")
@@ -486,17 +486,17 @@ def incremental_train(recommender: DINRecommender,
                     category_map_df = pd.read_csv(category_map_file)
                     item_category_map = {int(row['item_id']): int(row['category_id']) 
                                         for _, row in category_map_df.iterrows()}
-                    print(f"从文件加载类别映射: {category_map_file} (包含 {len(item_category_map)} 个物品)")
+                    print(f"Load category mapping from file: {category_map_file} (Include {len(item_category_map)} items)")
                 except Exception as e:
-                    print(f"警告: 无法从文件加载类别映射 {category_map_file}: {e}")
+                    print(f"warn: Unable to load category map from file {category_map_file}: {e}")
                     item_category_map = None
         
         if item_category_map:
-            print(f"使用类别特征: {len(set(item_category_map.values()))} 个类别")
+            print(f"Use categorical features: {len(set(item_category_map.values()))} categories")
         else:
-            print("警告: 未找到类别映射，增量训练将不使用类别特征")
+            print("warn: Category map not found，Incremental training will not use categorical features")
         
-        # 检查fit方法是否支持use_multigpu参数
+        # examinefitDoes the method supportuse_multigpuparameter
         import inspect
         sig = inspect.signature(recommender.fit)
         if 'use_multigpu' in sig.parameters:
