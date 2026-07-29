@@ -1,6 +1,6 @@
 # Information Cocoon Interaction Simulation (Open-Source Code)
 
-Open-source code for the **RecSys 2026** submission:
+Open-source code for the **AAAI 2026** submission:
 
 **An Automated LLM-Agent Testbed for Modeling and Intervening in Information Cocoons and Access Inequality**
 
